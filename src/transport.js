@@ -70,7 +70,7 @@
         }
       }
       while (media.size > 8192) media.delete(media.keys().next().value);
-      return {status:packet.status, body:packet.body, headers:packet.headers || {}};
+      return {status:packet.status, body:packet.body, bodyEncoding:packet.bodyEncoding, headers:packet.headers || {}};
     },
     mediaURL(url) { return media.get(canonical(url)) || ''; },
     async cancelQr() { await dispatch('request', {control:'cancelQr'}); },

@@ -8,7 +8,7 @@
       "/pgc/season/index/result", "/pgc/season/index/condition", "/pgc/web/rank/list", "/pgc/season/rank/web/list",
       "/pgc/page/web/v2", "/pgc/page/web/v3", "/pgc/page/web/feed", "/pgc/page/web/v3/feed",
       "/pgc/view/web/season", "/pgc/season/web/related/recommend", "/pgc/player/web/playurl",
-      "/x/player/playurl", "/x/player/videoshot", "/x/v1/dm/list.so", "/x/polymer/web-dynamic/v1/feed/all", "/x/polymer/web-dynamic/v1/feed/space",
+      "/x/player/playurl", "/x/player/videoshot", "/x/v1/dm/list.so", "/x/v2/dm/web/view", "/x/v2/dm/web/seg.so", "/x/polymer/web-dynamic/v1/feed/all", "/x/polymer/web-dynamic/v1/feed/space",
       "/x/polymer/web-dynamic/v1/detail", "/x/space/wbi/arc/search", "/x/relation/followings", "/x/relation",
       "/x/v2/history/toview/web", "/x/v3/fav/folder/created/list-all", "/x/v3/fav/resource/list",
       "/x/space/bangumi/follow/list", "/x/space/like/video", "/x/v2/reply/wbi/main", "/x/v2/reply/reply"

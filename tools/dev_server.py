@@ -1,5 +1,6 @@
 """BiliBS loopback-only development host. Run with python tools/dev_server.py."""
 import argparse
+import base64
 import hashlib
 from collections import OrderedDict
 from contextlib import closing
@@ -31,6 +32,7 @@ MEDIA_TYPES = {'video/mp4','audio/mp4','video/x-flv','video/mp2t','audio/aac','v
                'audio/iso.segment','video/webm','audio/webm','application/octet-stream'}
 UA = 'Mozilla/5.0 (compatible; BiliBS/1.0; TV client)'
 QR = '/x/passport-login/web/qrcode/'
+DM_BINARY = {'/x/v2/dm/web/view', '/x/v2/dm/web/seg.so'}
 
 class Denied(Exception):
     pass
@@ -85,7 +87,7 @@ def read_body(response, path):
             data = bounded_decompress(data, -15)
     elif encoding not in ('', 'identity'):
         raise Denied()
-    return data.decode('utf-8-sig')
+    return base64.b64encode(data).decode('ascii') if path in DM_BINARY else data.decode('utf-8-sig')
 
 def open_upstream(opener, url, method, data=None, headers=None):
     req = Request(url, method=method, data=data, headers={'User-Agent':UA, 'Accept-Encoding':'identity',
@@ -243,6 +245,11 @@ class Session:
             if not 200 <= response.status < 300:
                 return pack(response.status,{'code':-1,'message':'平台请求失败'})
             text = read_body(response,p.path)
+            if p.path in DM_BINARY:
+                with self.lock:
+                    if account_snapshot != self.account_version:
+                        raise Denied()
+                return {**pack(response.status,text,'application/octet-stream'), 'bodyEncoding':'base64'}
             if p.path.endswith('/list.so'):
                 if not text.lstrip().startswith('<'):
                     raise Denied()

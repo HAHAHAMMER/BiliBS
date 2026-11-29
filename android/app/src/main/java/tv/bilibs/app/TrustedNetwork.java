@@ -172,6 +172,8 @@ public final class TrustedNetwork {
             try { data=read(new InflaterInputStream(new ByteArrayInputStream(data),inflater)); }
             finally { inflater.end(); }
         } else if (enc!=null && !enc.isEmpty() && !"identity".equalsIgnoreCase(enc)) throw denied();
+        if(path.equals("/x/v2/dm/web/view") || path.equals("/x/v2/dm/web/seg.so"))
+            return Base64.encodeToString(data,Base64.NO_WRAP);
         return utf8(data).replaceFirst("^\uFEFF","");
     }
     private static String field(String text) throws Exception { return URLDecoder.decode(text,"UTF-8"); }
@@ -427,6 +429,8 @@ public final class TrustedNetwork {
             synchronized(LOCK) {
                 active(snapshot);
                 if(accountSnapshot!=accountVersion || (path.startsWith(QR) && qrSnapshot!=qrVersion)) throw denied();
+                if(path.equals("/x/v2/dm/web/view") || path.equals("/x/v2/dm/web/seg.so"))
+                    return new JSONObject(pack(status,text,"application/octet-stream",null)).put("bodyEncoding","base64").toString();
                 if(path.endsWith("/list.so")) {
                     if(!text.trim().startsWith("<")) throw denied();
                     return pack(status,text,"application/xml",null);

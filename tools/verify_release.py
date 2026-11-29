@@ -34,6 +34,7 @@ def main():
         ('native-image-stream',[py,'verification/native_image_stream_check.py']),
         ('discovery-routes',[node,'verification/discovery_routes.cjs']),
         ('discovery-ui',[py,'verification/discovery_check.py']),
+        ('episode-metadata',[py,'verification/episode_metadata_check.py']),
         ('remote-refresh-replay',[py,'verification/remote_refresh_replay.py']),
         ('personal-ui',[py,'verification/personal_check.py']),
         ('streaming-and-performance',[py,'verification/streaming_check.py']),

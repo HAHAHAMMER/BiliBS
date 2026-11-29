@@ -87,7 +87,7 @@
       const tip = [403, 412, 429].includes(status) ? '，平台限制当前请求' : '';
       throw error(status || 'NETWORK', '请求未完成（HTTP ' + (status || 0) + '）' + tip, status || 0);
     }
-    return {body: result.body, status};
+    return {body: result.body, bodyEncoding:result.bodyEncoding, status};
   }
   async function json(host, path, values = {}, method = 'GET') {
     const {body, status} = await transport(host, path, values, method);
@@ -98,6 +98,37 @@
     const payload = out.data ?? out.result;
     if (payload?.v_voucher || out.v_voucher) throw error('PLATFORM_CHECK', '平台要求验证后才能访问', status);
     return payload;
+  }
+  // The web player serves six-minute protobuf segments. Preserve the binary
+  // bytes through both hosts; interpreting these as UTF-8 loses message fields.
+  async function dmBinary(path, values) {
+    const packet=await transport(API,path,values);
+    if(packet.bodyEncoding!=='base64')malformed('弹幕二进制数据');
+    let bytes;
+    try{bytes=Uint8Array.from(atob(packet.body),c=>c.charCodeAt(0));}catch{malformed('弹幕二进制数据');}
+    if(bytes[0]===123){
+      let result;try{result=JSON.parse(new TextDecoder().decode(bytes));}catch{malformed('弹幕数据');}
+      if(result.code)throw error(result.code,text(result.message||result.msg)||'弹幕暂不可用');
+      malformed('弹幕数据');
+    }
+    return bytes;
+  }
+  function protoFields(bytes, visit) {
+    let pos=0;
+    const fail=()=>malformed('弹幕 protobuf');
+    function varint(){
+      let value=0,factor=1;
+      for(let n=0;n<10&&pos<bytes.length;n++,factor*=128){const b=bytes[pos++];value+=(b&127)*factor;if(b<128)return value;}
+      fail();
+    }
+    while(pos<bytes.length){
+      const tag=varint(),field=Math.floor(tag/8),wire=tag%8;
+      if(!Number.isSafeInteger(tag)||field<1)fail();
+      if(wire===0)visit(field,varint());
+      else if(wire===2){const length=varint();if(!Number.isSafeInteger(length)||length<0||length>bytes.length-pos)fail();const end=pos+length;visit(field,bytes.subarray(pos,end));pos=end;}
+      else if(wire===1||wire===5){pos+=wire===1?8:4;if(pos>bytes.length)fail();}
+      else fail();
+    }
   }
   const get = (path, values) => json(API, path, values);
   const live = (path, values) => json(LIVE, path, values);
@@ -123,7 +154,7 @@
     const kind = typeNames[x.season_type ?? x.media_type ?? x.type] || fallbackKind || 'season';
     const release = text(x.new_ep?.desc || x.new_ep?.index_show || x.index_show || x.newest_ep?.desc);
     const year = String(x.pubtime_year || x.year || x.publish?.release_date || (/上映|首播/.test(release)?release:'')).match(/(?:19|20)\d{2}/)?.[0] || '';
-    return {kind, id: seasonId, seasonId, title: text(x.season_title || x.title),
+    return {kind, id: seasonId, seasonId, title: text(x.title || x.season_title),
       cover: https(x.cover || x.pic), wide: https(x.horizontal_cover_169 || x.bkg_cover || x.horizontal_cover_1610 || x.cover_16_9),
       desc: text(x.evaluate || x.desc || x.subTitle || x.description), artist: '', mid: '', duration: 0,
       release, year, score: num(x.rating?.score ?? x.media_score?.score ?? x.score, null), badge: text(x.badge),
@@ -133,7 +164,8 @@
   function episode(x) {
     return {epId: id(x.ep_id || x.id), aid: id(x.aid), cid: id(x.cid), bvid: bvid(x.bvid),
       title: text(x.title || x.index), longTitle: text(x.long_title || x.index_title),
-      duration: num(x.duration) / 1000, cover: https(x.cover), badge: text(x.badge), areaRestricted: bool(x.rights?.area_limit)};
+      duration: num(x.duration) / 1000, cover: https(x.cover), badge: text(x.badge),
+      vip: /会员/.test(text(x.badge)) || (!text(x.badge) && num(x.status)===13), areaRestricted: bool(x.rights?.area_limit)};
   }
   function authorCard(x) {
     const mid = id(x.mid || x.uid);
@@ -322,7 +354,7 @@
       const d = await get('/pgc/view/web/season', p.epId ? {ep_id: reqId(p.epId, 'epId')} : {season_id: reqId(p.seasonId, 'seasonId')});
       const s = seasonCard(d || {});
       if (!s.id) malformed('季度编号');
-      const seasons = rows(d.seasons ?? [], x => seasonCard({...x, title: x.season_title || x.title || x.season_tab}, s.kind));
+      const seasons = rows(d.seasons ?? [], x => seasonCard({...x, title: x.title || (id(x.season_id)===s.id?s.title:'') || x.season_title || x.season_tab}, s.kind));
       const current = (d.seasons || []).find(x => id(x.season_id) === s.id);
       const raw = d.episodes ?? (bool(d.publish?.is_started) === false || d.total === 0 ? [] : undefined);
       const visible = array(raw, '分集列表').filter(x => x && !bool(x.is_view_hide));
@@ -669,13 +701,31 @@
       if (doc.documentElement?.localName !== 'i' || doc.getElementsByTagName('parsererror').length) malformed('弹幕 XML');
       const items = [];
       for (const line of doc.getElementsByTagName('d')) {
-        const [t, m, s, c] = (line.getAttribute('p') || '').split(',');
+        const fields = (line.getAttribute('p') || '').split(','), [t,m,s,c]=fields;
         const time = num(t, -1), mode = num(m), size = num(s), color = num(c, -1);
         if (time >= 0 && mode >= 1 && mode <= 6 && size > 0 && color >= 0 && color <= 16777215 && line.textContent) {
-          items.push({time, mode, size, color, text: line.textContent});
+          items.push({id:id(fields[7]),time, mode, size, color, text: line.textContent});
         }
       }
       return {items: items.sort((a, b) => a.time - b.time)};
+    },
+    async danmakuMeta(p) {
+      const bytes=await dmBinary('/x/v2/dm/web/view',{type:1,oid:reqId(p.cid,'cid'),...(p.aid?{pid:reqId(p.aid,'aid')}:{})});
+      let total=0,segmentSeconds=360;
+      protoFields(bytes,(field,value)=>{if(field===4&&value instanceof Uint8Array)protoFields(value,(f,v)=>{if(f===1&&Number.isSafeInteger(v)&&v>0)segmentSeconds=v/1000;if(f===2&&Number.isSafeInteger(v)&&v>=0&&v<=10000)total=v;});});
+      return {total,segmentSeconds};
+    },
+    async danmakuSegment(p) {
+      const segment=Number(reqId(p.segmentIndex,'segmentIndex'));if(segment>10000)invalid('segmentIndex');
+      const bytes=await dmBinary('/x/v2/dm/web/seg.so',{type:1,oid:reqId(p.cid,'cid'),...(p.aid?{pid:reqId(p.aid,'aid')}:{ }),segment_index:segment});
+      const items=[],decoder=new TextDecoder();
+      protoFields(bytes,(field,value)=>{
+        if(field!==1||!(value instanceof Uint8Array))return;
+        const m={id:'',time:0,mode:1,size:25,color:16777215,text:''};
+        protoFields(value,(f,v)=>{if(f===2&&typeof v==='number')m.time=v/1000;else if(f===3&&typeof v==='number')m.mode=v;else if(f===4&&typeof v==='number')m.size=v;else if(f===5&&typeof v==='number')m.color=v;else if(f===7&&v instanceof Uint8Array)m.text=decoder.decode(v);else if(f===12&&v instanceof Uint8Array)m.id=decoder.decode(v);});
+        if(m.time>=0&&Number.isFinite(m.time)&&m.mode>=1&&m.mode<=6&&m.size>0&&m.color>=0&&m.color<=16777215&&m.text)items.push(m);
+      });
+      return {items:items.sort((a,b)=>a.time-b.time),segmentIndex:segment};
     },
     async liveChat(p) {
       const d = await live('/xlive/web-room/v1/dM/gethistory', {roomid: reqId(p.roomId, 'roomId')});

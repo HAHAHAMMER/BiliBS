@@ -1159,7 +1159,13 @@ if (bsOnline) {
     const at=time??Math.min(300,Math.max(10,(ep.duration||owner.duration||400)*.15));
     const spec={aid:ep.aid||owner.aid,bvid:ep.bvid||(!owner.episodes?owner.bvid:undefined),cid:ep.cid,time:at};
     const fallback=paint('episode',ep.cover||owner.wide||owner.still||owner.cover,title,'episodeThumb');
-    return fallback.replace('<span ','<span data-shot="'+esc(JSON.stringify(spec))+'" ');
+    // Curated episode covers are stable artwork. A timestamp frame is a
+    // fallback, or an explicit progress preview, rather than a replacement.
+    return fallback.replace('<span ','<span '+(ep.cover&&time==null?'data-preview-source="cover" data-shot-fallback':'data-shot')+'="'+esc(JSON.stringify(spec))+'" ');
+  }
+  function episodeBadge(ep){
+    const label=ep.vip?'大会员专享':ep.badge||'';
+    return label?'<span class="episodeBadge">'+esc(label)+'</span>':'';
   }
   async function loadEpisodeShot(box,identity) {
     const spec=JSON.parse(identity);
@@ -1224,7 +1230,7 @@ if (bsOnline) {
     shotObserver.disconnect();
     for(const box of document.querySelectorAll('[data-shot]'))if(!box.dataset.previewSource&&!box.dataset.shotQueued)shotObserver.observe(box);
   }
-  window.BSEpisodeArt=Object.freeze({thumb:episodeThumb,observe:observeEpisodeShots});
+  window.BSEpisodeArt=Object.freeze({thumb:episodeThumb,badge:episodeBadge,observe:observeEpisodeShots});
   const dcPaint = paint;
   paint = (container, url, title, cls) => {
     const original=dcSafeImage(url);
@@ -1244,6 +1250,10 @@ if (bsOnline) {
     const img=ev.target;
     if(img.tagName!=='IMG')return;
     const box=img.closest('[data-art]'), id=box?.closest('[data-id],[data-scene]')?.dataset;
+    if(box?.dataset.shotFallback){
+      if(!box.dataset.shotQueued){box.dataset.shot=box.dataset.shotFallback;delete box.dataset.previewSource;box.dataset.shotQueued='1';shotQueue.push(box);pumpEpisodeShots();}
+      return;
+    }
     const w=W[id?.id||id?.scene]||V[id?.id]||R[id?.id];
     const tried=new Set((img.dataset.tried||'').split('|'));
     tried.add(img.getAttribute('src'));
@@ -2099,7 +2109,7 @@ if (bsOnline) {
     }
     const episodes=eps.length>1 && !detail.error ? group('选集','<div class="epGrid">'+eps.map((ep,i)=>{
       const title=[ep.title,ep.longTitle].filter(Boolean).join(' · ') || epname(w,i+1);
-      return b('ep-'+(i+1),'ep'+Math.floor(i/6),'dcPlayEp',String(i+1),episodeThumb(ep,w,title)+'<strong>'+esc(title+(ep.areaRestricted?' · 地区受限':''))+'</strong>','ep episodeCard'+(s.ep===i+1?' current':''),'aria-label="'+esc(title)+'" aria-pressed="'+(s.ep===i+1)+'"'+(ep.areaRestricted?' disabled aria-disabled="true"':'' ));
+      return b('ep-'+(i+1),'ep'+Math.floor(i/6),'dcPlayEp',String(i+1),episodeThumb(ep,w,title)+episodeBadge(ep)+'<strong>'+esc(title+(ep.areaRestricted?' · 地区受限':''))+'</strong>','ep episodeCard'+(s.ep===i+1?' current':''),'aria-label="'+esc([title,ep.vip?'大会员专享':ep.badge].filter(Boolean).join('，'))+'" aria-pressed="'+(s.ep===i+1)+'"'+(ep.areaRestricted?' disabled aria-disabled="true"':'' ));
     }).join('')+'</div>','<span class="submeta">'+esc(w.release)+'</span>') : '';
     let related='';
     if (detail.value && !detail.error) {
@@ -3745,6 +3755,41 @@ if (bsOnline) {
     }
   }
 
+  const dmKey=m=>m.id||[m.time,m.mode,m.color,m.text].join('\u0001');
+  function mergeDanmaku(p){
+    const pool=p.dmPool,items=new Map();
+    for(const batch of [pool.base,...pool.parts.values()])for(const m of batch)
+      if(m.text&&Number.isFinite(m.time)&&[1,2,3,4,5,6].includes(Number(m.mode)))items.set(dmKey(m),m);
+    p.messages=[...items.values()].sort((a,b)=>a.time-b.time);
+    p.chatState=p.messages.length?'已加载 '+p.messages.length+' 条':pool.pending.size?'正在获取':'暂无弹幕';
+  }
+  function loadDanmaku(p){
+    if(!p.ids?.cid||p.route.room||!isCurrent(p))return;
+    if(!p.dmPool){
+      const pool=p.dmPool={base:[],parts:new Map(),pending:new Set(),retry:new Map(),seconds:360,total:Math.max(1,Math.ceil(total(p)/360)),anchor:0,checkAt:0};
+      // XML remains a supplementary pool and a fallback when a segment is
+      // unavailable. Segment data is fetched around the current play position.
+      api('danmaku',{cid:p.ids.cid}).then(r=>{if(isCurrent(p)){pool.base=r.items||[];mergeDanmaku(p)}}).catch(()=>{if(isCurrent(p)&&!p.messages.length)p.chatState='弹幕暂不可用'});
+      api('danmakuMeta',{cid:p.ids.cid,aid:p.ids.aid}).then(r=>{
+        if(!isCurrent(p))return;
+        if(r.segmentSeconds>0&&r.segmentSeconds<=3600)pool.seconds=r.segmentSeconds;
+        pool.total=r.total||Math.max(1,Math.ceil(total(p)/pool.seconds));pool.anchor=0;pool.checkAt=0;loadDanmaku(p);
+      }).catch(()=>{});
+    }
+    const pool=p.dmPool,now=performance.now(),index=Math.floor(position(p)/pool.seconds)+1;
+    if(pool.anchor===index&&now<pool.checkAt)return;
+    pool.anchor=index;pool.checkAt=now+1000;
+    for(const part of [index,index+1]){
+      if(part>pool.total||pool.parts.has(part)||pool.pending.has(part)||(pool.retry.get(part)||0)>now)continue;
+      pool.pending.add(part);
+      api('danmakuSegment',{cid:p.ids.cid,aid:p.ids.aid,segmentIndex:part}).then(r=>{
+        if(!isCurrent(p))return;
+        pool.parts.set(part,r.items||[]);pool.retry.delete(part);
+        for(const old of [...pool.parts.keys()].sort((a,b)=>Math.abs(a-pool.anchor)-Math.abs(b-pool.anchor)).slice(6))pool.parts.delete(old);
+        mergeDanmaku(p);
+      }).catch(()=>{pool.retry.set(part,performance.now()+15000)}).finally(()=>pool.pending.delete(part));
+    }
+  }
   async function loadAncillary(p) {
     const s=p.route, id=p.ids, personal=window.BSPersonal;
     personal?.loadRelations?.({id:s.id,...id}).then(()=>{ if(isCurrent(p)) updateControls(); });
@@ -3755,11 +3800,7 @@ if (bsOnline) {
           register(detail);V[s.id].pages=detail.pages||[];paintTitle(p);updateControls();
         }).catch(()=>{if(isCurrent(p))p.detailError=true;});
       }
-      api('danmaku',{cid:id.cid}).then(r=>{
-        if (!isCurrent(p)) return;
-        p.messages=(r.items||[]).filter(m=>m.text&&Number.isFinite(m.time)&&[1,2,3,4,5,6].includes(Number(m.mode))).sort((a,b)=>a.time-b.time);
-        p.chatState=p.messages.length ? '已加载 '+p.messages.length+' 条' : '暂无弹幕';
-      }).catch(()=>{ if(isCurrent(p)) p.chatState='弹幕暂不可用'; });
+      if(prefs.dm)loadDanmaku(p);
       if (id.bvid || id.aid) api('related',id.bvid?{bvid:id.bvid}:{aid:id.aid}).then(r=>{
         if (!isCurrent(p)) return;
         const arr=(r.items||[]).filter(x=>x.kind==='video').map(register).filter(x=>x&&x.id!==s.id);
@@ -3794,30 +3835,45 @@ if (bsOnline) {
   }
   paintComments = function() {
     const p=session,box=player.querySelector('.comments');
-    if(!p||!p.ready||!prefs.dm||!p.messages.length){box.hidden=true;if(p)p.dmState=null;box.replaceChildren();return;}
+    if(p?.ready&&prefs.dm)loadDanmaku(p);
+    if(!p||!p.ready||!prefs.dm||!p.messages.length){box.hidden=true;if(p)p.dmState=null;if(box.childElementCount)box.replaceChildren();return;}
     const now=p.route.room?performance.now()/1000:position(p),messages=p.messages;
-    const lanes=Math.min(3,Math.max(1,prefs.density)),size=prefs.dmSize;
+    const density=Math.min(3,Math.max(1,Number(prefs.density)||2)),size=prefs.dmSize;
     box.hidden=false;
     let state=p.dmState;
-    if(!state||state.messages!==messages||state.lanes!==lanes||state.size!==size||now<state.last-.1||now-state.last>1.2){
-      let lo=0,hi=messages.length;
-      while(lo<hi){const mid=(lo+hi)>>>1;if(messages[mid].time<now-8)lo=mid+1;else hi=mid;}
-      state=p.dmState={messages,lanes,size,cursor:lo,active:[],last:now,width:box.clientWidth||1440,height:box.clientHeight||600};
+    const cursor=()=>{let lo=0,hi=messages.length;while(lo<hi){const mid=(lo+hi)>>>1;if(messages[mid].time<now-8)lo=mid+1;else hi=mid;}return lo;};
+    if(!state||state.density!==density||state.size!==size||now<state.last-.1||now-state.last>1.2){
+      const width=box.clientWidth||1440,height=box.clientHeight||600,rowHeight=size+10,bottomLanes=density;
+      const lanes=Math.max(1,Math.floor((Math.floor(height/rowHeight)-bottomLanes)*[.35,.65,1][density-1]));
+      const measure=document.createElement('canvas').getContext('2d');measure.font='650 '+size+'px '+getComputedStyle(box).fontFamily;
+      state=p.dmState={messages,density,lanes,bottomLanes,rowHeight,size,cursor:cursor(),seen:new Map(),active:[],last:now,width,height,measure,nextLane:0};
       box.replaceChildren();
     }
+    // Newly fetched segments may contain messages already on screen. Keep
+    // those nodes and only schedule unseen messages from the playback window.
+    if(state.messages!==messages){state.messages=messages;state.cursor=cursor();}
     state.last=now;box.style.opacity=prefs.opacity;
     state.active=state.active.filter(row=>{if(row.end>now)return true;row.node.remove();return false;});
+    if(state.cleaned!==Math.floor(now)){state.cleaned=Math.floor(now);for(const [id,end] of state.seen)if(end<=now)state.seen.delete(id);}
     while(state.cursor<messages.length&&messages[state.cursor].time<=now){
-      const m=messages[state.cursor++],mode=Number(m.mode),fixed=mode===4||mode===5,duration=fixed?5:8;
-      if(m.time+duration<=now)continue;
-      const band=mode===4?'bottom':'top';
-      let lane=0;while(lane<lanes&&state.active.some(row=>row.band===band&&row.lane===lane))lane++;
-      if(lane===lanes)continue;
+      const m=messages[state.cursor++],mode=[4,5,6].includes(Number(m.mode))?Number(m.mode):1,fixed=mode===4||mode===5,duration=fixed?5:8,id=dmKey(m);
+      if(m.time+duration<=now||state.seen.has(id))continue;
+      state.seen.set(id,m.time+duration);
+      const band=mode===4?'bottom':'top',count=mode===4?state.bottomLanes:state.lanes;
+      const width=Math.ceil(state.measure.measureText(m.text).width)+2,speed=(state.width+width)/8,gap=density===1?64:density===2?36:20;
+      const x=state.width-(now-m.time)*speed;
+      let lane=-1;
+      for(let n=0;n<count;n++){
+        const candidate=(state.nextLane+n)%count,rows=state.active.filter(row=>row.band===band&&row.lane===candidate);
+        if(rows.every(row=>!fixed&&row.mode===mode&&x-(state.width-(now-row.start)*row.speed+row.width)>=gap&&x-speed*(row.end-now)>=gap)){lane=candidate;break;}
+      }
+      if(lane<0)continue;
+      state.nextLane=lane+1;
       const n=document.createElement('span');n.textContent=m.text;
-      n.style.fontSize=size+'px';n.style.top=(mode===4?Math.max(0,state.height-(lane+1)*(size+16)):lane*(size+16))+'px';
+      n.style.fontSize=size+'px';n.style.top=(mode===4?Math.max(0,state.height-(lane+1)*state.rowHeight):lane*state.rowHeight)+'px';
       n.style.color=typeof m.color==='string'&&/^#[\da-f]{6}$/i.test(m.color)?m.color:Number.isInteger(m.color)?'#'+(m.color&0xffffff).toString(16).padStart(6,'0'):'#fff';
       box.append(n);
-      state.active.push({node:n,width:n.offsetWidth,start:m.time,end:m.time+duration,mode,band,lane});
+      state.active.push({node:n,width,speed,start:m.time,end:m.time+duration,mode,band,lane});
     }
     for(const row of state.active){
       const fraction=(now-row.start)/8;
@@ -4117,8 +4173,8 @@ if (bsOnline) {
   episodePanel=function(s){
     const arr=episodeList(s), n=s.ep||1, w=W[s.id];
     const choices=arr.map((ep,i)=>b('wep-'+(i+1),'epRow','watchEpisode',i+1,
-      window.BSEpisodeArt.thumb(ep,recordFor(s),metaLabel(s,i+1))+'<strong>'+esc(w?[ep.title,ep.longTitle].filter(Boolean).join(' · ')||epname(w,i+1):'P'+(i+1)+' · '+metaLabel(s,i+1))+'</strong>'+(n===i+1?'<i>播放中</i>':''),'epChoice episodeCard',
-      'aria-pressed="'+(n===i+1)+'" aria-label="'+esc(metaLabel(s,i+1))+'"')).join('');
+      window.BSEpisodeArt.thumb(ep,recordFor(s),metaLabel(s,i+1))+window.BSEpisodeArt.badge(ep)+'<strong>'+esc(w?[ep.title,ep.longTitle].filter(Boolean).join(' · ')||epname(w,i+1):'P'+(i+1)+' · '+metaLabel(s,i+1))+'</strong>'+(n===i+1?'<i>播放中</i>':''),'epChoice episodeCard',
+      'aria-pressed="'+(n===i+1)+'" aria-label="'+esc([metaLabel(s,i+1),ep.vip?'大会员专享':ep.badge].filter(Boolean).join('，'))+'"')).join('');
     return {title:w?'选集':'分 P',desc:'',body:'<div class="epChoices">'+choices+'</div>',initial:'wep-'+n,cls:'episodeDock'};
   };
 

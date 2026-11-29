@@ -25,6 +25,10 @@ global.BSTransport = {
 };
 const packet = (body,status=200) => ({status,body:typeof body === 'string' ? body : JSON.stringify(body)});
 const ok = data => packet({code:0,data});
+function varint(value){let n=BigInt(value),out=[];do{const b=Number(n&127n);n>>=7n;out.push(b|(n?128:0));}while(n);return Buffer.from(out);}
+const integer=(f,n)=>Buffer.concat([varint(f*8),varint(n)]);
+const message=(f,...parts)=>{const b=Buffer.concat(parts.map(p=>Buffer.isBuffer(p)?p:Buffer.from(p)));return Buffer.concat([varint(f*8+2),varint(b.length),b]);};
+const binary=(...parts)=>({status:200,bodyEncoding:'base64',body:Buffer.concat(parts).toString('base64')});
 const video = {bvid:'BV1jJs16WEfE',aid:123,cid:456,title:'<em class="keyword">样片</em> &amp; 声音',pic:'//i0.hdslb.com/bfs/test',duration:60,owner:{mid:42,name:'作者'}};
 const season = {season_id:19,season_title:'季',season_type:1,cover:'//i0.hdslb.com/cover'};
 const ep = {ep_id:111,title:'1',long_title:'首集',duration:96000,cid:456,aid:123,bvid:video.bvid};
@@ -133,6 +137,8 @@ async function main() {
     cursor:{max:123,view_at:4444,business:'archive'}})],r=>{assert.equal(r.items[0].kid,'archive_123');assert.equal(r.items[0].progress,-1);assert.equal(r.next.max,123);});
   await check('later',{},[ok({list:[],count:0})]); await check('folders',ids,[ok({list:[fl],count:1})],r=>assert.equal(r.items[0].selected,true));
   await check('folder',{folderId:31},[ok({medias:[video],has_more:false})]); await check('shelf',{mid:42,kind:'anime'},[ok({list:[season],total:1})]);
+  await check('shelf',{mid:42,kind:'anime'},[ok({list:[{...season,title:'完整番剧名称 第三季',season_title:'第三季'}],total:1})],r=>assert.equal(r.items[0].title,'完整番剧名称 第三季'));
+  await check('season',ids,[ok({...season,title:'完整番剧名称',season_title:'TV',seasons:[{...season,season_title:'TV'}],episodes:[{...ep,badge:'会员',status:13},{...ep,ep_id:112,badge:'限免',status:2},{...ep,ep_id:113,status:13}]})],r=>{assert.equal(r.title,'完整番剧名称');assert.equal(r.seasons[0].title,'完整番剧名称');assert.equal(r.episodes[0].vip,true);assert.equal(r.episodes[1].vip,false);assert.equal(r.episodes[1].badge,'限免');assert.equal(r.episodes[2].vip,true)});
   await check('relation',ids,[ok({like:true,favorite:false}),ok({attribute:6})],r=>assert.deepEqual(r,{liked:true,favorited:false,following:true}));
   const writes = [['like',{aid:123,enabled:true}],['follow',{mid:42,enabled:false}],['setLater',{aid:123,enabled:true}],
     ['setLater',{aid:123,enabled:false}],['setFavorite',{aid:123,addIds:[31,31],removeIds:[32]}],['setShelf',{seasonId:19,enabled:true}],
@@ -158,6 +164,12 @@ async function main() {
   await expectFailure('livePlay',ids,[ok({live_status:1,is_locked:1})],'ROOM_RESTRICTED');
   await check('liveChat',ids,[ok({room:[{uid:42,nickname:'观众',timeline:'2020-01-01 12:00:00',text:'好'}]})],r=>assert.equal(r.items[0].name,'观众'));
   await expectFailure('danmaku',ids,[packet('<!DOCTYPE i><i/>')],'BAD_RESPONSE'); // Safe pre-parse rejection.
+  await check('danmakuMeta',ids,[binary(message(4,integer(1,360000),integer(2,3)))],(r,p)=>{assert.equal(r.total,3);assert.equal(r.segmentSeconds,360);assert.equal(p.fields.get('oid'),'456')});
+  await check('danmakuSegment',{...ids,segmentIndex:2},[binary(message(1,integer(1,9223372036854775807n),integer(2,361234),integer(3,1),integer(4,25),integer(5,0),message(7,'完整弹幕'),message(12,'9223372036854775807')))],(r,p)=>{assert.equal(p.fields.get('segment_index'),'2');assert.equal(r.items.length,1);assert.equal(r.items[0].text,'完整弹幕');assert.equal(r.items[0].time,361.234);assert.equal(r.items[0].color,0);assert.equal(r.items[0].id,'9223372036854775807')});
+  await check('danmakuSegment',{...ids,segmentIndex:3},[binary()],r=>assert.deepEqual(r.items,[]));
+  await expectFailure('danmakuSegment',{...ids,segmentIndex:1},[binary(Buffer.from([10,255]))],'BAD_RESPONSE');
+  await expectFailure('danmakuMeta',ids,[binary(Buffer.from('{"code":-352,"message":"平台验证"}'))],-352);
+  await expectFailure('danmakuSegment',{...ids,segmentIndex:10001},[],'INVALID_INPUT');
   await expectFailure('search',{keyword:'限制'},[ok({v_voucher:'challenge'})],'PLATFORM_CHECK');
   await expectFailure('nav',{},[packet('Access denied',412)],412);
   await expectFailure('popular',{},[packet('<html>')],'BAD_RESPONSE');

@@ -36,7 +36,13 @@ if (bsOnline) {
     const at=time??Math.min(300,Math.max(10,(ep.duration||owner.duration||400)*.15));
     const spec={aid:ep.aid||owner.aid,bvid:ep.bvid||(!owner.episodes?owner.bvid:undefined),cid:ep.cid,time:at};
     const fallback=paint('episode',ep.cover||owner.wide||owner.still||owner.cover,title,'episodeThumb');
-    return fallback.replace('<span ','<span data-shot="'+esc(JSON.stringify(spec))+'" ');
+    // Curated episode covers are stable artwork. A timestamp frame is a
+    // fallback, or an explicit progress preview, rather than a replacement.
+    return fallback.replace('<span ','<span '+(ep.cover&&time==null?'data-preview-source="cover" data-shot-fallback':'data-shot')+'="'+esc(JSON.stringify(spec))+'" ');
+  }
+  function episodeBadge(ep){
+    const label=ep.vip?'大会员专享':ep.badge||'';
+    return label?'<span class="episodeBadge">'+esc(label)+'</span>':'';
   }
   async function loadEpisodeShot(box,identity) {
     const spec=JSON.parse(identity);
@@ -101,7 +107,7 @@ if (bsOnline) {
     shotObserver.disconnect();
     for(const box of document.querySelectorAll('[data-shot]'))if(!box.dataset.previewSource&&!box.dataset.shotQueued)shotObserver.observe(box);
   }
-  window.BSEpisodeArt=Object.freeze({thumb:episodeThumb,observe:observeEpisodeShots});
+  window.BSEpisodeArt=Object.freeze({thumb:episodeThumb,badge:episodeBadge,observe:observeEpisodeShots});
   const dcPaint = paint;
   paint = (container, url, title, cls) => {
     const original=dcSafeImage(url);
@@ -121,6 +127,10 @@ if (bsOnline) {
     const img=ev.target;
     if(img.tagName!=='IMG')return;
     const box=img.closest('[data-art]'), id=box?.closest('[data-id],[data-scene]')?.dataset;
+    if(box?.dataset.shotFallback){
+      if(!box.dataset.shotQueued){box.dataset.shot=box.dataset.shotFallback;delete box.dataset.previewSource;box.dataset.shotQueued='1';shotQueue.push(box);pumpEpisodeShots();}
+      return;
+    }
     const w=W[id?.id||id?.scene]||V[id?.id]||R[id?.id];
     const tried=new Set((img.dataset.tried||'').split('|'));
     tried.add(img.getAttribute('src'));
@@ -976,7 +986,7 @@ if (bsOnline) {
     }
     const episodes=eps.length>1 && !detail.error ? group('选集','<div class="epGrid">'+eps.map((ep,i)=>{
       const title=[ep.title,ep.longTitle].filter(Boolean).join(' · ') || epname(w,i+1);
-      return b('ep-'+(i+1),'ep'+Math.floor(i/6),'dcPlayEp',String(i+1),episodeThumb(ep,w,title)+'<strong>'+esc(title+(ep.areaRestricted?' · 地区受限':''))+'</strong>','ep episodeCard'+(s.ep===i+1?' current':''),'aria-label="'+esc(title)+'" aria-pressed="'+(s.ep===i+1)+'"'+(ep.areaRestricted?' disabled aria-disabled="true"':'' ));
+      return b('ep-'+(i+1),'ep'+Math.floor(i/6),'dcPlayEp',String(i+1),episodeThumb(ep,w,title)+episodeBadge(ep)+'<strong>'+esc(title+(ep.areaRestricted?' · 地区受限':''))+'</strong>','ep episodeCard'+(s.ep===i+1?' current':''),'aria-label="'+esc([title,ep.vip?'大会员专享':ep.badge].filter(Boolean).join('，'))+'" aria-pressed="'+(s.ep===i+1)+'"'+(ep.areaRestricted?' disabled aria-disabled="true"':'' ));
     }).join('')+'</div>','<span class="submeta">'+esc(w.release)+'</span>') : '';
     let related='';
     if (detail.value && !detail.error) {

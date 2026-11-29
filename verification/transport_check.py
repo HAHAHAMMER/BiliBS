@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 import http.client
 import io
+import base64
 import json
 from pathlib import Path
 import sys
@@ -149,6 +150,15 @@ class Boundary(unittest.TestCase):
         with self.assertRaises(gateway.Denied):
             gateway.bounded_decompress(zlib.compress(b'x'*(gateway.LIMIT+1)),15)
         self.assertIsNone(gateway.NoRedirect().redirect_request(None,None,302,'',{},'https://example.net/'))
+
+    def test_danmaku_binary_preserves_all_bytes_and_compression(self):
+        data=bytes(range(256))*4
+        for path in gateway.DM_BINARY:
+            for raw,headers in [(data,()),(zlib.compress(data),(('Content-Encoding','deflate'),))]:
+                with patch.object(gateway,'open_upstream',return_value=Reply(raw,headers=headers)):
+                    result=self.session.request({'url':API+path+'?type=1&oid=456&segment_index=1'})
+                self.assertEqual(result['bodyEncoding'],'base64')
+                self.assertEqual(base64.b64decode(result['body']),data)
 
     def test_weekly_signs_list_and_future_issues_with_guest_nav_keys(self):
         nav = {'code':-101,'data':{'wbi_img':{
