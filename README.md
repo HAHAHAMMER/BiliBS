@@ -4,7 +4,7 @@
 
 BiliBS 是面向 Android TV 和电视盒子的第三方哔哩哔哩客户端。用遥控器发现视频、追番看剧，也能从上次停下的地方继续观看。
 
-**[下载 Android TV 安装包 · v1.0.3](https://github.com/HAHAHAMMER/BiliBS/raw/refs/heads/main/releases/BiliBS-TV-v1.0.3.apk?download=1)**
+**[下载 Android TV 安装包 · v1.1.3](https://github.com/HAHAHAMMER/BiliBS/raw/refs/heads/main/releases/BiliBS-TV-v1.1.3.apk?download=1)**
 
 ![BiliBS 首页：高分精选与视频推荐](.github/screenshots/home.webp)
 
@@ -12,6 +12,7 @@ BiliBS 是面向 Android TV 和电视盒子的第三方哔哩哔哩客户端。�
 
 - **发现想看的内容**：视频推荐、热门与每周必看、分区、动态和直播。
 - **在客厅挑一部好作品**：电影、电视剧、番剧、纪录片与综艺，配合沉浸海报、作品详情和图片选集。
+- **收藏喜欢的瞬间**：播放时拾光，按作品管理画面、设为海报，也能一键光影漫游或回到对应位置播放。
 - **接着看，也方便找**：扫码登录、追看片单、收藏、观看历史，以及适合遥控器操作的搜索。
 
 ## 界面预览

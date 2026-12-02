@@ -280,6 +280,14 @@ if (bsOnline) {
   }
 
   let session = null, previewId = 0, shelfId = 0;
+  // A frame is captured from this very video element, never from the DOM or a cover.
+  window.BSPlayerFrame = () => {
+    const p=session;
+    if(!p||current()!==p.route||p.route.room||!p.ready||(!p.presented&&!p.paused)||video.seeking||video.readyState<2)
+      throw Error('画面还未就绪，请稍后拾光');
+    const eps=episodeList(p.route),ep=eps.find(e=>String(e.epId||e.cid)===String(p.ids.epId||p.ids.cid))||eps[Math.max(0,(p.route.ep||1)-1)]||{};
+    return {route:p.route,ids:{...p.ids},at:position(p),duration:total(p),episode:ep,record:recordFor(p.route)};
+  };
   const isCurrent = p => session === p && playingRoute === p.route && current()===p.route;
   const position = p => p.ready ? (p.out?.offset||0) + sec(video.currentTime) : sec(p.at);
   const total = p => p.route.room ? 0 : p.choice?.duration || sec(video.duration) || sec(recordFor(p.route).duration);

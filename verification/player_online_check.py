@@ -37,7 +37,7 @@ window.BSApi={call:async(op,p)=>{
   window.playRequests=(window.playRequests||0)+1;
   if(window.testMode==='quality')return {...F.dash,video:[...F.dash.video,{...F.dash.video[0],id:32}],qualities:[...F.dash.qualities,{id:32,label:'高清晰度测试'}]};
   if(window.testMode==='deny')throw Object.assign(new Error('平台限制访问'),{code:-10403});
-  if(['file','resume-file'].includes(window.testMode))return F.file;
+  if(['file','resume-file','shiguang-file'].includes(window.testMode))return F.file;
   if(window.testMode==='single')return {...F.dash,audio:[]};
   if(window.testMode==='bad-audio')return p.format==='progressive'?{segments:[]}:{...F.dash,audio:F.dash.audio.map(a=>({...a,url:'blocked'}))};
   if(window.testMode==='fallback')return p.format==='progressive'?F.file:{...F.dash,audio:F.dash.audio.map(a=>({...a,url:'blocked'}))};
@@ -103,9 +103,9 @@ def run(tmp):
     data=generate(tmp)
     app=(ROOT/'src/app.js').read_text()
     assert app.count(START)==1
-    app=app.replace(START,(ROOT/'src/features/discovery.js').read_text()+'\n'+(ROOT/'src/features/personal.js').read_text()+'\n'+(ROOT/'src/features/player.js').read_text()+'\n'+STARTUP)
+    app=app.replace(START,'\n'.join((ROOT/('src/features/'+name+'.js')).read_text(encoding='utf-8') for name in ['discovery','personal','player','shiguang'])+'\n'+STARTUP)
     page=(ROOT/'index.html').read_text()
-    page=re.sub(r'<script\b[^>]*>.*?</script>','',page, flags=re.S).replace('</body>','<script src="/stub.js"></script><script src="/test.js"></script></body>')
+    page=re.sub(r'<script\b[^>]*>.*?</script>','',page, flags=re.S).replace('</body>','<script src="/stub.js"></script><script src="/src/shiguang-store.js"></script><script src="/test.js"></script></body>')
     names={'file':'file.mp4','picture':'picture.mp4','sound':'sound.mp4','playlist':'live.m3u8','liveflv':'live.flv'}
     names.update({p.stem:p.name for p in tmp.glob('part*.ts')})
     requests=[]
@@ -119,7 +119,7 @@ def run(tmp):
             elif p=='/stub.js':raw=('window.F='+json.dumps(data)+';'+STUB).encode();mime='text/javascript'
             elif p=='/test.js':raw=app.encode();mime='text/javascript'
             elif p.startswith('/shot.png'):raw=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV1sAAAAASUVORK5CYII=');mime='image/png'
-            elif p in ['/src/vendor/shaka-player.compiled.js','/src/vendor/mpegts.js','/src/vendor/hls.light.min.js','/src/ui.css']:
+            elif p in ['/src/vendor/shaka-player.compiled.js','/src/vendor/mpegts.js','/src/vendor/hls.light.min.js','/src/ui.css','/src/shiguang-store.js']:
                 raw=(ROOT/p[1:]).read_bytes();mime=mimetypes.guess_type(p)[0]
             elif p.startswith('/__bs/media/'):
                 name=p.rsplit('/',1)[1];req=self.headers.get('Range','')
@@ -140,7 +140,7 @@ def run(tmp):
         threading.Thread(target=srv.serve_forever,daemon=True).start()
         browser=pw.chromium.launch(executable_path=os.environ.get('BILIBS_CHROME') or shutil.which('chromium'),args=['--no-sandbox','--autoplay-policy=no-user-gesture-required'])
         results={}; errors=[]
-        for mode in ['dash','file','danmaku','danmaku-segments','resume-dash','resume-file','resume-paused','hls','flv','fallback','single','bad-audio','deny','ep','quality','queue','stack']:
+        for mode in ['dash','file','shiguang','shiguang-file','danmaku','danmaku-segments','resume-dash','resume-file','resume-paused','hls','flv','fallback','single','bad-audio','deny','ep','quality','queue','stack']:
             tab=browser.new_page(); tab.on('pageerror',lambda e:errors.append(str(e)))
             tab.goto('http://127.0.0.1:'+str(srv.server_port)+'/')
             tab.evaluate('(m)=>{window.testMode=m;if(m==="danmaku")P.pref("density",3);if(m.startsWith("resume-"))window.BSNative={};P.play(m==="ep"?"77":["hls","flv"].includes(m)?"42":"test-video",0,m.startsWith("resume-")?{at:4,restorePaused:m==="resume-paused"}:["hls","flv"].includes(m)?{room:"42"}:{})}',mode)
@@ -158,6 +158,24 @@ def run(tmp):
                     tab.wait_for_function("!document.querySelector('#player').classList.contains('loading')&&document.getElementById('video').currentTime>.45 && document.getElementById('video').getVideoPlaybackQuality().totalVideoFrames>0",timeout=40000)
                     detail=tab.evaluate("""()=>{const v=document.getElementById('video');return {time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames,audioBytes:v.webkitAudioDecodedByteCount,status:P.status()}}""")
                     assert detail['audioBytes']>0,detail
+                    if mode.startswith('shiguang'):
+                        tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"MediaPause",bubbles:true,cancelable:true}))')
+                        tab.wait_for_function('video.paused')
+                        if mode=='shiguang-file':
+                            tab.evaluate('P.jump(13.25)')
+                            tab.wait_for_function('video.readyState>=2 && !video.seeking && video.currentTime>1 && video.currentTime<2')
+                        tab.evaluate('P.reveal()')
+                        at=tab.evaluate('Number(document.getElementById("seek").getAttribute("aria-valuenow"))')
+                        tab.locator('[data-k=sg-capture]').click()
+                        tab.wait_for_function('BSShiguang.frames().length===1')
+                        stored=tab.evaluate('BSShiguang.frames()[0]')
+                        assert stored['width']==320 and stored['height']==180,stored
+                        assert abs(stored['at']-at)<1,stored
+                        assert tab.evaluate('video.paused'), 'Capturing must retain pause state'
+                        decoded=tab.evaluate('''async()=>{const blob=await BSShiguangStore.picture(BSShiguang.frames()[0].id);const bitmap=await createImageBitmap(blob);const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;c.getContext('2d').drawImage(bitmap,0,0);const a=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let min=255,max=0;for(let i=0;i<a.length;i+=4){min=Math.min(min,a[i]);max=Math.max(max,a[i])}return {width:bitmap.width,height:bitmap.height,range:max-min}}''')
+                        assert decoded['range']>100,decoded
+                        if mode=='shiguang-file':assert 13<=stored['at']<14,stored
+                        detail.update({'storedFrame':decoded,'timestamp':stored['at'],'pauseRetained':True,'aggregateOffset':mode=='shiguang-file'})
                     if mode=='danmaku':
                         tab.wait_for_selector('.comments span:text-is("moving")')
                         tab.evaluate('window.movingNode=[...document.querySelectorAll(".comments span")].find(n=>n.textContent==="moving")')
@@ -285,6 +303,11 @@ def run(tmp):
                         assert tab.locator('.drawer>p').count()==0
                         detail.update({'authorRecommendationCycles':8,'unwoundPages':unwound,'backHidesHudBeforePop':True,'speedCaptionRemoved':True})
                     if mode=='ep':
+                        tab.locator('[data-k=sg-capture]').click()
+                        tab.wait_for_function('BSShiguang.frames().length===1')
+                        captured=tab.evaluate('BSShiguang.frames()[0]')
+                        assert str(captured['epId'])=='11' and str(captured['cid'])=='3' and str(captured['seasonId'])=='77' and captured['episode']==2,captured
+                        detail['capturedEpisodeIdentity']=True
                         tab.evaluate('P.pref("speed",1.5)')
                         assert tab.evaluate('video.playbackRate')==1.5
                         tab.evaluate('P.stop()')

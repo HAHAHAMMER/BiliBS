@@ -50,6 +50,9 @@
     pause() {
       window.dispatchEvent(new Event('pagehide'));
       document.querySelectorAll('video,audio').forEach(media => media.pause());
+    },
+    resume() {
+      window.dispatchEvent(new Event('bilibs:resume'));
     }
   });
 })();

@@ -27,6 +27,7 @@ public final class TvActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         immersive();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(17, 23, 25));
@@ -69,7 +70,8 @@ public final class TvActivity extends Activity {
         web.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface public void playbackActive(boolean active) {
                 runOnUiThread(() -> {
-                    if (!isDestroyed() && web != null) web.setKeepScreenOn(foreground && active);
+                    // The entire foreground app owns its own idle gallery, not only playing video.
+                    if (!isDestroyed() && web != null) web.setKeepScreenOn(foreground);
                 });
             }
         }, "BSHost");
@@ -169,6 +171,7 @@ public final class TvActivity extends Activity {
 
     @Override protected void onPause() {
         foreground = false;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (web != null) {
             web.setKeepScreenOn(false);
             if (ready) web.evaluateJavascript("window.BiliBSTVHost.pause()", null);
@@ -180,7 +183,12 @@ public final class TvActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
-        if (web != null) web.onResume();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (web != null) {
+            web.setKeepScreenOn(true);
+            web.onResume();
+            if (ready) web.evaluateJavascript("window.BiliBSTVHost && window.BiliBSTVHost.resume()", null);
+        }
     }
 
     @Override protected void onDestroy() {

@@ -40,6 +40,7 @@
     });
   }
   async function start() {
+    await load('src/shiguang-store.js');
     if (demo) {
       await load('src/fixture-data.js');
     } else {

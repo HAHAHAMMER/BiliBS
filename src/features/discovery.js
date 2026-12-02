@@ -182,6 +182,7 @@ if (bsOnline) {
       if (!out.pages?.length && v.pages) out.pages = v.pages;
       if (!out.cid && v.cid) out.cid = v.cid;
       V[id] = Object.assign(v,out);
+      window.BSShiguang?.register(V[id]);
       return V[id];
     }
     if (kind === 'live') {
@@ -210,6 +211,7 @@ if (bsOnline) {
     } else if (w.episodes) out.episodes = w.episodes;
     out.count = out.episodes?.length ?? (Number(x.count) || 0);
     W[id] = Object.assign(w,out);
+    window.BSShiguang?.register(W[id]);
     for(const art of [W[id].cover,W[id].wide,W[id].still,W[id].hero])if(art)dcSeasonImages.set(art,id);
     while(dcSeasonImages.size>4096)dcSeasonImages.delete(dcSeasonImages.keys().next().value);
     return W[id];
@@ -475,6 +477,7 @@ if (bsOnline) {
       dcLoadSeason(id).then(w=>{
         if(!w)return;
         for(const box of view.querySelectorAll('.cinThumb,.subThumb,[data-season-art]')){
+          if(box.dataset.sgFrame)continue;
           if((box.dataset.seasonArt||box.closest('[data-id]')?.dataset.id)!==id)continue;
           if(w.wide && !box.closest('.portraitCinema,.portraitGrid')){
             let image=box.querySelector('img');
@@ -515,6 +518,7 @@ if (bsOnline) {
       if(scene&&artwork.closest('.cinBackdrop'))scene.classList.toggle('portraitScene',portrait);
     }
     const img=event.target,box=img.closest?.('.cinThumb,.subThumb,[data-season-art]');
+    if(box?.dataset.sgFrame)return;
     if(!box || !img.naturalWidth || box.closest('.portraitGrid'))return;
     const portrait=img.naturalWidth/img.naturalHeight<1.3;
     if(box.closest('.portraitCinema'))return;

@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FEATURES = ('discovery', 'personal', 'player')
+FEATURES = ('discovery', 'personal', 'player', 'shiguang')
 INSERT = "window.addEventListener('pagehide',rememberPlayback);"
 
 def assemble():
