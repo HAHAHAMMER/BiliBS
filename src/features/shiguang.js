@@ -1,12 +1,13 @@
 // 拾光: local video frames, per-work artwork and a foreground-only picture player.
 {
   const sgStore=window.BSShiguangStore;
-  const sgDefaults={order:'sequence',seconds:20,scope:'all',works:[],idle:false,minutes:5};
+  const sgDefaults={order:'sequence',seconds:20,scope:'all',works:[],fit:'contain',idle:false,minutes:5};
   const sgPrefs=Object.assign({},sgDefaults,prefs.shiguang||{});
   if(!['sequence','shuffle'].includes(sgPrefs.order))sgPrefs.order='sequence';
   if(![10,20,30,60].includes(sgPrefs.seconds))sgPrefs.seconds=20;
   if(![3,5,10,15,30].includes(sgPrefs.minutes))sgPrefs.minutes=5;
   sgPrefs.works=Array.isArray(sgPrefs.works)?sgPrefs.works.filter(x=>typeof x==='string'):[];
+  if(!['contain','cover'].includes(sgPrefs.fit))sgPrefs.fit='contain';
   sgPrefs.idle=sgPrefs.idle===true;prefs.shiguang=sgPrefs;
   let sgFrames=[],sgPosters=new Map(),sgReady=false,sgError='',sgBusy=false,sgDeleting=[],sgForeground=true,sgLoad;
   let sgLastInput=performance.now(),sgLastRoute,sgRun,sgDecode=0,sgObserving=false;
@@ -61,7 +62,7 @@
       const url=await sgURL(id,small);if(!box.isConnected||box.dataset.sgFrame!==id)return;
       let img=box.querySelector('img');if(!img){img=document.createElement('img');img.alt='';box.append(img)}
       // Network enrichment can update official art; this local choice always wins.
-      if(img.getAttribute('src')!==url)img.src=url;img.hidden=false;box.dataset.sgLoaded=id;
+      img.dataset.wideReady='1';if(img.getAttribute('src')!==url)img.src=url;img.hidden=false;box.dataset.sgLoaded=id;
       box.style.setProperty('--sg-picture','url('+JSON.stringify(url)+')');box.classList.add('sgLocalArt');
       const missing=box.querySelector('.missing,.sgPhotoMissing');if(missing)missing.hidden=true;
       const feature=box.closest('.feature'),scene=box.closest('.cinScene');
@@ -73,43 +74,65 @@
   }
   const sgObserver=new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting&&!e.target.dataset.sgQueued){sgObserver.unobserve(e.target);e.target.dataset.sgQueued='1';sgImageQueue.push(e.target)}sgPump()},{rootMargin:'250px'});
   function sgPump(){while(sgDecode<3&&sgImageQueue.length){const box=sgImageQueue.shift();delete box.dataset.sgQueued;if(!box.isConnected||box.dataset.sgPending)continue;const r=box.getBoundingClientRect();if(r.bottom < -300||r.top>innerHeight+300){sgObserver.observe(box);continue}sgDecode++;sgShowPicture(box).finally(()=>{sgDecode--;sgPump()})}}
+  function sgApplyPosters(){
+    for(const box of view.querySelectorAll('[data-art]')){
+      if(['episode','episodeThumb','user-face','author','avatar','room'].includes(box.dataset.art))continue;
+      const identity=box.dataset.seasonArt||box.closest('.cinScene')?.dataset.scene||box.closest('[data-id]')?.dataset.id||box.closest('.feature')?.querySelector('.actions [data-id]')?.dataset.id||box.closest('[data-work]')?.dataset.work;
+      const work=W[identity]||V[identity],key=work?sgKey(work):box.dataset.sgOwner;
+      const frame=sgFind(sgPosters.get(key));
+      if(!frame&&!box.dataset.sgPoster)continue;
+      const rect=box.getBoundingClientRect();if(!rect.width||!rect.height)continue;
+      const portrait=box.matches('.vertical,.shelfPoster.portrait')||!!box.closest('.portraitGrid,.portraitCinema')||rect.width<rect.height;
+      const match=frame&&((frame.width<frame.height)===portrait);
+      if(!match){
+        if(box.dataset.sgPoster){
+          delete box.dataset.sgPoster;delete box.dataset.sgFrame;delete box.dataset.sgLoaded;delete box.dataset.sgFailed;
+          box.classList.remove('sgLocalArt');box.style.removeProperty('--sg-picture');
+          const img=box.querySelector('img');if(img){delete img.dataset.wideReady;if(box.dataset.sgOfficial)img.src=box.dataset.sgOfficial;else img.removeAttribute('src');img.hidden=!box.dataset.sgOfficial;}
+        }
+        continue;
+      }
+      if(box.dataset.sgPoster===frame.id)continue;
+      const img=box.querySelector('img');if(!box.dataset.sgPoster)box.dataset.sgOfficial=img?.getAttribute('src')||'';
+      box.dataset.sgPoster=frame.id;box.dataset.sgFrame=frame.id;box.dataset.sgSmall=['feature','cinema','spotlight','still','episode-art'].includes(box.dataset.art)?'0':'1';
+      delete box.dataset.sgLoaded;delete box.dataset.sgFailed;
+      if(img){img.removeAttribute('src');img.hidden=true;}
+    }
+  }
   function sgObserve(){
-    sgObserver.disconnect();for(const box of document.querySelectorAll('[data-sg-frame]'))if(!box.dataset.sgPending&&!box.dataset.sgFailed&&!box.dataset.sgQueued){if(box.dataset.sgLoaded!==box.dataset.sgFrame)sgObserver.observe(box);else{
-      const row=sgUrls.get(box.dataset.sgFrame+':'+(box.dataset.sgSmall==='1'?'small':'full')),img=box.querySelector('img');if(row?.url&&img){if(img.getAttribute('src')!==row.url)img.src=row.url;img.hidden=false}
+    sgApplyPosters();sgObserver.disconnect();for(const box of document.querySelectorAll('[data-sg-frame]'))if(!box.dataset.sgPending&&!box.dataset.sgFailed&&!box.dataset.sgQueued){if(box.dataset.sgLoaded!==box.dataset.sgFrame)sgObserver.observe(box);else{
+      const row=sgUrls.get(box.dataset.sgFrame+':'+(box.dataset.sgSmall==='1'?'small':'full')),img=box.querySelector('img');if(row?.url&&img){img.dataset.wideReady='1';if(img.getAttribute('src')!==row.url)img.src=row.url;img.hidden=false}
     }}
   }
   const sgPaint=paint;
-  paint=function(container,url,title,cls){
-    let markup=sgPaint(container,url,title,cls);
+  paint=function(container,url,title,cls,owner){
+    const markup=sgPaint(container,url,title,cls,owner);
     if(['episode','episodeThumb','user-face','author','avatar','room'].includes(container))return markup;
-    const key=sgArtOwners.get(sgNormal(url))||sgTitleOwners.get(title),id=key&&sgPosters.get(key);
-    if(!id||!sgFind(id))return markup;
-    const full=['feature','cinema','spotlight','still','episode-art'].includes(container),cached=sgUrls.get(id+':'+(full?'full':'small'))?.url;
-    // Never flash an official poster while the user's persisted picture opens.
-    markup=markup.replace(/\s+src="[^"]*"/g,cached?' src="'+esc(cached)+'"':'');
-    return markup.replace('<span ','<span data-sg-frame="'+esc(id)+'" data-sg-small="'+(full?'0':'1')+'" ');
+    const key=(W[owner]||V[owner])?sgKey(W[owner]||V[owner]):sgArtOwners.get(sgNormal(url))||sgTitleOwners.get(title);
+    return key?markup.replace('<span ','<span data-sg-owner="'+esc(key)+'" '):markup;
   };
   // Newly loaded cards and hero changes use the same local-art resolver.
   const sgMutation=new MutationObserver(()=>{if(sgObserving)return;sgObserving=true;queueMicrotask(()=>{sgObserving=false;sgObserve()})});
   sgMutation.observe(view,{childList:true,subtree:true});
   document.addEventListener('load',e=>{const box=e.target.closest?.('[data-sg-loaded]');if(box)sgObserve()},true);
-  const sgPreview=scheduleShelfPreview;scheduleShelfPreview=function(id){if(sgPosters.has(sgKey(W[id]))){stopShelfPreview();return}sgPreview(id)};
+  scheduleShelfPreview=function(){stopShelfPreview()};
   const sgMine=mineScreen;
   mineScreen=function(){const html=sgMine(),entry=b('mine-shiguang','mytools1','sgLibrary','',tinyMark('folders')+'<span>我的拾光</span><small>'+sgGroups().length+' 部</small>','menuCard');return html.replace(/(<div class="menuGrid mytools">)([\s\S]*?)(<\/div>)/,(_,a,body,end)=>a+body+entry+end)};
   Object.assign(labels,{shiguang:'我的拾光',shiguangWork:'作品拾光集',shiguangFrame:'拾光画面',shiguangWander:'光影漫游'});
   settingGroups.splice(settingGroups.indexOf('存储'),0,'拾光');
-  Object.assign(prefLabels,{sgOrder:'默认播放次序',sgSeconds:'每幅停留',sgMinutes:'闲置等待时间'});
-  Object.assign(prefOpts,{sgOrder:[['sequence','顺序'],['shuffle','乱序']],sgSeconds:[10,20,30,60].map(n=>[n,n+' 秒']),sgMinutes:[3,5,10,15,30].map(n=>[n,n+' 分钟'])});
-  function sgSyncPrefs(){prefs.sgOrder=sgPrefs.order;prefs.sgSeconds=sgPrefs.seconds;prefs.sgMinutes=sgPrefs.minutes}sgSyncPrefs();
-  const sgSetPref=setPreference;setPreference=function(key,value){const field={sgOrder:'order',sgSeconds:'seconds',sgMinutes:'minutes'}[key];if(!field){sgSetPref(key,value);return}sgPrefs[field]=value;sgSyncPrefs();sgSavePrefs();if(current().name==='shiguangWander')sgDrawWander(current().focus);else redraw(current().focus)};
+  Object.assign(prefLabels,{sgOrder:'默认播放次序',sgSeconds:'每幅停留',sgMinutes:'闲置等待时间',sgFit:'海报显示比例'});
+  Object.assign(prefOpts,{sgOrder:[['sequence','顺序'],['shuffle','乱序']],sgSeconds:[10,20,30,60].map(n=>[n,n+' 秒']),sgMinutes:[3,5,10,15,30].map(n=>[n,n+' 分钟']),sgFit:[['contain','原始比例'],['cover','铺满全屏']]});
+  function sgSyncPrefs(){prefs.sgOrder=sgPrefs.order;prefs.sgSeconds=sgPrefs.seconds;prefs.sgMinutes=sgPrefs.minutes;prefs.sgFit=sgPrefs.fit}sgSyncPrefs();
+  const sgSetPref=setPreference;setPreference=function(key,value){const field={sgOrder:'order',sgSeconds:'seconds',sgMinutes:'minutes',sgFit:'fit'}[key];if(!field){sgSetPref(key,value);return}sgPrefs[field]=value;sgSyncPrefs();sgSavePrefs();if(current().name==='shiguangWander')sgDrawWander(current().focus);else redraw(current().focus)};
   const sgSettings=settingsScreen;
   settingsScreen=function(s){if(s.group!=='拾光')return sgSettings(s);
     const navs=settingGroups.map((g,i)=>b('sg-'+g,'sg'+i,'settingGroup',g,g,'sideTab','aria-selected="'+(g==='拾光')+'"')).join('');
     const rows=[settingLine('sgRange',0,'sgDefaultRange','','默认漫游范围',sgRangeText()),settingLine('sgOrder',1,'pref','sgOrder','默认播放次序',sgOrderText()),settingLine('sgSeconds',2,'pref','sgSeconds','每幅停留',sgPrefs.seconds+' 秒'),
-      b('set-sgIdle','set3','sgIdle','', '<span><i class="sgCheck '+(sgPrefs.idle?'on':'')+'" aria-hidden="true">'+(sgPrefs.idle?'✓':'')+'</i>闲置后自动漫游</span><strong>'+(sgPrefs.idle?'已开启':'关闭')+'</strong>','settingLine','role="checkbox" aria-checked="'+sgPrefs.idle+'"'),
-      b('set-sgMinutes','set4','pref','sgMinutes','<span>闲置等待时间</span><strong>'+sgPrefs.minutes+' 分钟　›</strong>','settingLine',sgPrefs.idle?'':'disabled'),
-      b('set-sgWake','set5','sgReadOnly','','<span>前台阻止系统屏保</span><strong>始终启用</strong>','settingLine sgReadOnly','aria-disabled="true" aria-label="前台阻止系统屏保，始终启用，只读"'),
-      b('set-sgStorage','set6','sgReadOnly','','<span>本机拾光占用</span><strong>'+(sgFrames.reduce((n,f)=>n+(Number(f.bytes)||0),0)/1048576).toFixed(1)+' MB · '+sgFrames.length+' 幅</strong>','settingLine sgReadOnly','aria-disabled="true" aria-label="本机拾光占用，只读"')];
+      settingLine('sgFit',3,'pref','sgFit','海报显示比例',sgPrefs.fit==='cover'?'铺满全屏':'原始比例'),
+      b('set-sgIdle','set4','sgIdle','', '<span><i class="sgCheck '+(sgPrefs.idle?'on':'')+'" aria-hidden="true">'+(sgPrefs.idle?'✓':'')+'</i>闲置后自动漫游</span><strong>'+(sgPrefs.idle?'已开启':'关闭')+'</strong>','settingLine','role="checkbox" aria-checked="'+sgPrefs.idle+'"'),
+      b('set-sgMinutes','set5','pref','sgMinutes','<span>闲置等待时间</span><strong>'+sgPrefs.minutes+' 分钟　›</strong>','settingLine',sgPrefs.idle?'':'disabled'),
+      b('set-sgWake','set6','sgReadOnly','','<span>前台阻止系统屏保</span><strong>始终启用</strong>','settingLine sgReadOnly','aria-disabled="true" aria-label="前台阻止系统屏保，始终启用，只读"'),
+      b('set-sgStorage','set7','sgReadOnly','','<span>本机拾光占用</span><strong>'+(sgFrames.reduce((n,f)=>n+(Number(f.bytes)||0),0)/1048576).toFixed(1)+' MB · '+sgFrames.length+' 幅</strong>','settingLine sgReadOnly','aria-disabled="true" aria-label="本机拾光占用，只读"')];
     return wrap(top('设置')+'<div class="settingSplit"><div class="settingNav">'+navs+'</div><section class="settingsPane"><h2>拾光</h2>'+rows.join('')+(sgPrefs.idle?'<p class="sgSettingHint">无操作时按默认设置进入漫游；播放或暂停视频时不触发。</p>':'')+'</section></div>');
   };
   function sgState(){return !sgReady?sgError?'<div class="stateNote"><span>'+esc(sgError)+'</span>'+b('sg-retry','sgState','sgRetry','','重试','secondary')+'</div>':empty('正在打开拾光集…'):''}
@@ -162,7 +185,7 @@
     const fresh=sgPane.querySelector('.sgWanderImage');
     if(prior&&prior.dataset.sgFrame===frame.id&&prior.dataset.sgLoaded)fresh.replaceWith(prior);
     else if(prior?.dataset.sgLoaded){prior.classList.add('sgOutgoing');prior.removeAttribute('data-sg-frame');prior.removeAttribute('data-sg-loaded');sgPane.prepend(prior)}
-    sgPane.classList.toggle('sgControlsOpen',run.menu);sgPane.dataset.run=run.id;sgObserve();focusStructureVersion++;
+    sgPane.classList.toggle('sgControlsOpen',run.menu);sgPane.classList.toggle('sgFill',sgPrefs.fit==='cover');sgPane.dataset.run=run.id;sgObserve();focusStructureVersion++;
     focus(target|| (run.menu?'sg-continue':'sg-image'),false);
     // Retain only compressed neighboring pictures; only visible images are decoded.
     if(run.source.length>1)for(const delta of [-1,1])sgURL(run.queue[(run.index+delta+run.queue.length)%run.queue.length],false).catch(()=>{});
@@ -219,19 +242,20 @@
       const width=video.videoWidth,height=video.videoHeight;if(!width||!height||width*height>34_000_000)throw Error('视频画面尺寸暂不支持拾光');
       const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
       canvas.getContext('2d',{alpha:false}).drawImage(video,0,0,width,height);
-      sgBusy=true;updateControls();await sgStore.open();
+      sgBusy=true;wake(false);updateControls();await sgStore.open();
       const w=ctx.record,work={};for(const k of ['id','kind','title','seasonId','bvid','aid','artist','author','mid','wide','cover','desc','count','duration'])if(w[k]!=null)work[k]=w[k];
       Object.assign(work,{seasonId:ctx.ids.seasonId||work.seasonId,bvid:ctx.ids.bvid||work.bvid,aid:ctx.ids.aid||work.aid});
       const workKey=sgKey(work),at=Math.max(0,ctx.at),episode=Number(ctx.route.ep)||1;
       const duplicate=sgFrames.find(f=>f.workKey===workKey&&String(f.cid||f.epId||f.episode)===String(ctx.ids.cid||ctx.ids.epId||episode)&&Math.abs(f.at-at)<1);
       if(duplicate){notice('这个瞬间已收藏');return}
+      const flash=document.createElement('div');flash.className='sgCaptureFlash';player.append(flash);flash.addEventListener('animationend',()=>flash.remove(),{once:true});setTimeout(()=>flash.remove(),700);
       const full=await sgBlob(canvas,.96),thumb=document.createElement('canvas');thumb.width=Math.min(480,width);thumb.height=Math.max(1,Math.round(height*thumb.width/width));thumb.getContext('2d',{alpha:false}).drawImage(canvas,0,0,thumb.width,thumb.height);
       const small=await sgBlob(thumb,.85),id='f'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
       const meta={id,workKey,work,at,positionMs:Math.round(at*1000),duration:ctx.duration||0,episode,epId:ctx.ids.epId,cid:ctx.ids.cid,aid:ctx.ids.aid,bvid:ctx.ids.bvid,seasonId:ctx.ids.seasonId,episodeTitle:ctx.episode.longTitle||ctx.episode.part||ctx.episode.title||'',width,height,created:Date.now()};
-      await sgStore.put(meta,full,small);await sgReload();notice('已拾光 · '+sgLocation(meta));
+      await sgStore.put(meta,full,small);await sgReload();notice('已拾光 · '+sgLocation(meta)+'，可在「我的 → 我的拾光」查看',3500);
       if(sgPageNames.has(current().name))redraw(current().focus);
     }catch(e){notice(e.name==='QuotaExceededError'?'空间不足，请在我的拾光中管理画面':e.name==='SecurityError'?'此视频画面暂不支持拾光':e.message||'拾光失败，请稍后重试')}
-    finally{sgBusy=false;if(current()===ctx?.route)updateControls()}
+    finally{sgBusy=false;if(current()===ctx?.route){updateControls();wake()}}
   }
   async function sgPlayFrame(id){const f=sgFind(id);if(!f)return;const source=current();try{
       if(bsOnline){if(f.seasonId)await window.BSDiscovery.loadSeason(f.seasonId);else{const row=await window.BSApi.call('video',f.bvid?{bvid:f.bvid}:{aid:f.aid});window.BSDiscovery.register(row)}}
@@ -266,7 +290,7 @@
         return true;
       }
       if(overlay.kind==='confirm'&&overlay.id==='sgDelete')return line(['safe','yes'],true);
-      if(overlay.kind==='pref'&&['sgOrder','sgSeconds','sgMinutes'].includes(overlay.id))return line([...modal.querySelectorAll('.op[data-k]')].map(n=>n.dataset.k),true);
+      if(overlay.kind==='pref'&&['sgOrder','sgSeconds','sgMinutes','sgFit'].includes(overlay.id))return line([...modal.querySelectorAll('.op[data-k]')].map(n=>n.dataset.k),true);
       return false;
     }
     if(s.name==='shiguangFrame'){
@@ -352,6 +376,6 @@
     if(performance.now()-sgLastInput<sgPrefs.minutes*60000)return;
     sgInput();sgStart(sgDefaultKeys(),null,true);
   },1000);
-  window.BSShiguang=Object.freeze({register:sgRegister,ready:sgLoadLibrary,groups:sgGroups,frames:()=>sgFrames.slice(),posters:()=>new Map(sgPosters),settings:()=>({...sgPrefs}),capture:sgCapture});
+  window.BSShiguang=Object.freeze({register:sgRegister,ready:sgLoadLibrary,groups:sgGroups,frames:()=>sgFrames.slice(),posters:()=>new Map(sgPosters),settings:()=>({...sgPrefs}),isSaving:()=>sgBusy,capture:sgCapture});
   sgLoadLibrary();
 }

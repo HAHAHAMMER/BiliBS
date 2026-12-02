@@ -3,7 +3,7 @@ const fs=require('fs'),path=require('path'),http=require('http'),assert=require(
 let chromium;try{({chromium}=require('playwright'))}catch{({chromium}=require('C:/Users/WSH/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'))}
 const ROOT=path.resolve(__dirname,'..'),OUT=path.join(__dirname,'evidence');
 const START="window.addEventListener('pagehide',rememberPlayback);history.scrollRestoration='manual';stamp();render();";
-const HOOKS=`window.SGTest={start:(id,ep=1,at=0)=>startWatch(id,ep,{at}),mine:()=>rootTo('mine'),page:(name,p={})=>page(name,p),detail:id=>go({type:'detail',id,ep:1,focus:'feature'}),workIds:()=>Object.keys(W),back:()=>back(),route:()=>current(),prefs:()=>prefs.shiguang};`;
+const HOOKS=`window.SGTest={start:(id,ep=1,at=0)=>startWatch(id,ep,{at}),mine:()=>rootTo('mine'),page:(name,p={})=>page(name,p),detail:id=>go({type:'detail',id,ep:1,focus:'feature'}),workIds:()=>Object.keys(W),back:()=>back(),route:()=>current(),prefs:()=>prefs.shiguang,pref:(...a)=>setPreference(...a),cinema:()=>rootTo('cinema'),hideHud:()=>player.classList.add('quiet')};`;
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.json':'application/json','.mp4':'video/mp4','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml'};
 (async()=>{
  fs.mkdirSync(OUT,{recursive:true});
@@ -14,6 +14,7 @@ const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'
  try{
  const page=await browser.newPage({viewport:{width:1440,height:810}});
  page.on('pageerror',e=>report.errors.push(e.message));
+ await page.route('**/src/shiguang-store.js',r=>r.fulfill({contentType:'application/javascript',body:fs.readFileSync(path.join(ROOT,'src/shiguang-store.js'),'utf8').replace('async function put(meta,full,thumb){','async function put(meta,full,thumb){if(window.sgWaitSave)await window.sgWaitSave;')}));
  await page.route('**/src/runtime.js',r=>r.fulfill({contentType:'application/javascript',body:fs.readFileSync(path.join(ROOT,'src/runtime.js'),'utf8').replace(START,HOOKS+START)}));
  const url='http://127.0.0.1:'+server.address().port+'/?mode=demo';
  await page.goto(url);await page.waitForFunction(()=>window.BS_READY&&window.BSShiguang);await page.evaluate(()=>BSShiguang.ready());
@@ -27,9 +28,24 @@ const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'
  for(const id of ids){
   await page.evaluate(id=>SGTest.start(id,1,1),id);
   await page.waitForFunction(()=>{const v=document.querySelector('#video');return v.readyState>=2&&v.videoWidth>0&&!v.paused},{},{timeout:20000});
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.k),'toggle');
   const before=await page.evaluate(()=>BSShiguang.frames().length);
-  await page.locator('[data-k=sg-capture]').click();
+  if(id===ids[0]){
+   await page.evaluate(()=>{window.sgWaitSave=new Promise(r=>window.sgReleaseSave=r);window.sgFlashed=false;new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes].some(n=>n.classList?.contains('sgCaptureFlash'))))window.sgFlashed=true}).observe(document.getElementById('player'),{childList:true})});
+  }
+  await page.locator('[data-k=sg-capture]').focus();await page.keyboard.press('Enter');
+  if(id===ids[0]){
+   await page.waitForFunction(()=>BSShiguang.isSaving()&&window.sgFlashed);
+   await page.waitForTimeout(4400);assert.equal(await page.evaluate(()=>document.getElementById('player').classList.contains('quiet')),false);
+   assert.equal(await page.evaluate(()=>BSShiguang.frames().length),before);
+   await page.evaluate(()=>{window.sgReleaseSave();window.sgWaitSave=null});
+  }
   await page.waitForFunction(n=>BSShiguang.frames().length===n+1,before);
+  assert((await page.locator('#toast').innerText()).includes('我的 → 我的拾光'));
+  if(id===ids[0]){
+   await page.waitForTimeout(4400);assert.equal(await page.evaluate(()=>document.getElementById('player').classList.contains('quiet')),false);
+   report.checks.push('Capture flashes after reading video, holds HUD throughout delayed storage, shows saved location, and doubles focus timeout after saving.');
+  }
   await page.waitForFunction(()=>!document.querySelector('[data-k=sg-capture]').disabled);
   const meta=await page.evaluate(()=>BSShiguang.frames().at(-1));
   assert(meta.width>0&&meta.height>0&&meta.at>=0);
@@ -37,6 +53,19 @@ const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'
   const n=await page.evaluate(()=>BSShiguang.frames().length);
   await page.locator('[data-k=sg-capture]').click();
   await page.waitForFunction(n=>BSShiguang.frames().length===n+1,n);
+  if(id===ids[0]){
+   await page.evaluate(()=>{document.getElementById('video').currentTime=1});await page.waitForFunction(()=>!document.getElementById('video').seeking);
+   await page.evaluate(()=>SGTest.hideHud());await page.keyboard.press('Enter');await page.waitForFunction(()=>document.getElementById('video').paused);
+   assert.equal(await page.evaluate(()=>document.activeElement.dataset.k),'toggle');
+   await page.keyboard.press('Enter');await page.waitForFunction(()=>!document.getElementById('video').paused);
+   await page.keyboard.press('Escape');assert.equal(await page.locator('#playExitHint').count(),0);assert.equal(await page.evaluate(()=>SGTest.route().type),'player');
+   await page.keyboard.press('Escape');assert(await page.locator('#playExitHint').isVisible());
+   await page.keyboard.press('ArrowDown');assert.equal(await page.locator('#playExitHint').count(),0);
+   await page.keyboard.press('Escape');assert.equal(await page.locator('#playExitHint').count(),0);
+   await page.keyboard.press('Escape');assert(await page.locator('#playExitHint').isVisible());await page.keyboard.press('Escape');
+   await page.waitForFunction(()=>SGTest.route().type!=='player');
+   report.checks.push('New playback defaults to Play; Back hides visible HUD without warning, next Back warns and following Back pops one page; other keys disarm exit.');
+  }
  }
  await page.evaluate(()=>SGTest.mine());await page.locator('[data-k=mine-shiguang]').click();
  const groups=await page.evaluate(()=>BSShiguang.groups().map(g=>({key:g.key,count:g.frames.length})));
@@ -100,6 +129,12 @@ const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'
  await page.evaluate(()=>SGTest.mine());await page.locator('[data-k=mine-shiguang]').click();await page.locator('.sgAlbum').first().click();
  await page.locator('[data-k=sg-start-work]').click();await page.waitForSelector('#sgWander:not([hidden])');
  assert.equal(await page.locator('#sgWander').innerText(),'');assert.equal(await page.locator('[data-act=sgExit]').count(),0);
+ await page.evaluate(()=>SGTest.pref('sgFit','cover'));
+ await page.waitForFunction(()=>getComputedStyle(document.querySelector('.sgWanderImage:not(.sgOutgoing) img')).objectFit==='cover');
+ assert.equal(await page.locator('.sgWanderImage:not(.sgOutgoing) img').evaluate(n=>getComputedStyle(n).objectPosition),'50% 50%');
+ await page.evaluate(()=>SGTest.pref('sgFit','contain'));
+ await page.waitForFunction(()=>getComputedStyle(document.querySelector('.sgWanderImage:not(.sgOutgoing) img')).objectFit==='contain');
+ report.checks.push('Wander ratio switches between original containment and centered fullscreen cover.');
  const beforeImage=await page.locator('.sgWanderImage:not(.sgOutgoing)').getAttribute('data-sg-frame');
  await page.keyboard.press('ArrowRight');const afterImage=await page.locator('.sgWanderImage:not(.sgOutgoing)').getAttribute('data-sg-frame');assert.notEqual(beforeImage,afterImage);
  await page.keyboard.press('Enter');await page.waitForSelector('.sgWanderControls');
@@ -120,7 +155,21 @@ const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'
  await page.keyboard.press('Escape');await page.waitForSelector('[data-k=sg-start-work]');
  assert.equal(await page.locator('[data-k=sg-start-work]').evaluate(n=>document.activeElement===n),true);
  report.checks.push('One-click work wander; no captions or exit action; D-pad image switching; safe menu focus; exact-frame play and nested Back restore original frame/work focus.');
- await page.locator('.sgFrame').first().click();
+ const animeFrame=await page.evaluate(()=>BSShiguang.frames().find(f=>f.work.id==='46089'));
+ await page.evaluate(f=>SGTest.page('shiguangFrame',{workKey:f.workKey,frameId:f.id,focus:'sg-poster'}),animeFrame);
+ await page.locator('[data-k=sg-poster]').click();await page.waitForFunction(id=>BSShiguang.posters().get('season:46089')===id,animeFrame.id);
+ await page.evaluate(()=>SGTest.page('shelf',{filter:'anime',focus:'shelf-layout'}));
+ assert.equal(await page.locator('[data-k=s-46089] [data-sg-poster]').count(),0);
+ await page.locator('[data-k=s-46089]').focus();assert.equal(await page.locator('.shelfCell.expanded,.shelfCell video').count(),0);
+ await page.locator('[data-k=shelf-layout]').click();
+ await page.waitForSelector('[data-k=s-46089] [data-sg-poster] img[src^="blob:"]');
+ assert.equal(await page.locator('[data-k=s-46089] [data-sg-poster] img').evaluate(n=>getComputedStyle(n).objectFit),'cover');
+ await page.locator('[data-k=s-46089]').click();await page.waitForFunction(()=>SGTest.route().type==='detail');
+ await page.waitForSelector('.feature [data-sg-poster] img[src^="blob:"]');
+ await page.evaluate(()=>SGTest.cinema());await page.locator('[data-k=cinTab-anime]').focus();await page.locator('[data-k=film-46089]').focus();
+ await page.waitForSelector('[data-k=film-46089] [data-sg-poster] img[src^="blob:"]');
+ report.checks.push('Landscape poster never replaces portrait shelf; landscape shelf, detail and channel rail all resolve the same selected frame. Shelf opens detail without preview.');
+ await page.evaluate(f=>SGTest.page('shiguangFrame',{workKey:f.workKey,frameId:f.id,focus:'sg-delete'}),animeFrame);
  await page.locator('[data-k=sg-delete]').click();assert.equal(await page.locator('[data-k=safe]').evaluate(n=>document.activeElement===n),true);
  await direction('ArrowRight','safe');await direction('ArrowDown','yes');await direction('ArrowRight','yes');await direction('ArrowUp','safe');
  await page.locator('[data-k=yes]').click();await page.waitForFunction(n=>BSShiguang.frames().length===n-1,savedCount);

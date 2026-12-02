@@ -110,14 +110,14 @@ if (bsOnline) {
   }
   window.BSEpisodeArt=Object.freeze({thumb:episodeThumb,badge:episodeBadge,observe:observeEpisodeShots});
   const dcPaint = paint;
-  paint = (container, url, title, cls) => {
+  paint = (container, url, title, cls,ownerId) => {
     const original=dcSafeImage(url);
     const hero=['spotlight','cinema','feature'].includes(container);
     const physical=Math.max(1920,Math.min(3840,Math.ceil((innerWidth*(window.devicePixelRatio||1))/640)*640));
     const width=hero?physical:({tile:640,rail:384,section:640,folio:384,episode:384,recommendation:384,room:640,dynamic:640})[container];
     let src=width&&original?original.split('@')[0]+'@'+width+'w'+(hero?'_90q':'')+'.webp':original;
-    const rectangular=['resume','history','queue','episode-art','book'].includes(container)||(container==='still'&&cls?.includes('shelfScene'));
-    const seasonId=rectangular&&dcSeasonImages.get(original),owner=seasonId&&W[seasonId];
+    const rectangular=['resume','history','queue','episode-art','book'].includes(container)||(container==='still'&&(cls?.includes('shelfScene')||cls?.includes('shelfPoster')));
+    const seasonId=rectangular&&(ownerId||dcSeasonImages.get(original)),owner=seasonId&&W[seasonId];
     if(owner&&original===owner.cover&&(!owner.wide||owner.wide===owner.cover))src='';
     let markup=dcPaint(container,src,title,cls);
     if(seasonId)markup=markup.replace('<span ','<span data-season-art="'+esc(seasonId)+'" ');
@@ -209,7 +209,10 @@ if (bsOnline) {
     if (Array.isArray(x.episodes)) {
       out.episodes = x.episodes.filter(ep => dcId(ep.epId)).map(ep => ({...ep, ep_id:ep.epId,cover:dcSafeImage(ep.cover)}));
     } else if (w.episodes) out.episodes = w.episodes;
-    out.count = out.episodes?.length ?? (Number(x.count) || 0);
+    out.count = Math.max(out.episodes?.length||0,Number(x.count)||0,Number(w.count)||0);
+    out.vip = !!(x.vip || /会员/.test(x.badge||'') || w.vip);
+    out.badge = x.badge || w.badge || '';
+    out.episodeLabel = x.episodeLabel || w.episodeLabel || '';
     W[id] = Object.assign(w,out);
     window.BSShiguang?.register(W[id]);
     for(const art of [W[id].cover,W[id].wide,W[id].still,W[id].hero])if(art)dcSeasonImages.set(art,id);
@@ -310,6 +313,18 @@ if (bsOnline) {
     if (e.error) throw e.error;
     return dcRegister(e.value);
   }
+  function dcDecorateSeasons(){
+    for(const card of view.querySelectorAll('.tile[data-id],.subWork[data-id],.cinPick[data-id],.coverKey[data-id],.shelfItem[data-id]')){
+      const w=W[card.dataset.id],art=card.querySelector('.thumb,.subThumb,.cinThumb,.shelfPoster,.poster');if(!w||!art)continue;
+      const vip=!!(w.vip||/会员/.test(w.badge||''));
+      const value=Number(w.score),score=Number.isFinite(value)&&value>0&&value<=10?value.toFixed(1):'';
+      const stamp=JSON.stringify([vip,score]);if(art.dataset.badgeStamp===stamp)continue;art.dataset.badgeStamp=stamp;
+      art.querySelector('.seasonBadges')?.remove();
+      if(vip||score){const badges=document.createElement('span');badges.className='seasonBadges';badges.innerHTML=(vip?'<i class="seasonVip">会员</i>':'')+(score?'<small class="seasonScore">'+score+'</small>':'');art.append(badges);}
+    }
+  }
+  let dcBadgePending=false;
+  new MutationObserver(()=>{if(dcBadgePending)return;dcBadgePending=true;queueMicrotask(()=>{dcBadgePending=false;dcDecorateSeasons()})}).observe(view,{subtree:true,childList:true});
   function dcMessage(e) {
     const reason = e?.message || '连接数据服务失败';
     return e?.code != null && !reason.includes(String(e.code)) ? reason+'（'+e.code+'）' : reason;
@@ -482,11 +497,14 @@ if (bsOnline) {
           if(w.wide && !box.closest('.portraitCinema,.portraitGrid')){
             let image=box.querySelector('img');
             if(!image){image=document.createElement('img');image.alt='';image.decoding='async';box.append(image)}
-            delete image.dataset.wideReady;image.src=dcSafeImage(w.wide.split('@')[0]+'@'+(box.matches('.cinThumb')?384:640)+'w.webp');
+            const source=dcSafeImage(w.wide.split('@')[0]+'@'+(box.matches('.cinThumb')?384:640)+'w.webp');
+            if(image.getAttribute('src')!==source){delete image.dataset.wideReady;image.src=source;}
+            dcCheckWideState(image);
           }
         }
         if(current().root==='cinema' && current().featureId===id && $('cinStage'))$('cinStage').innerHTML=cinemaFeature(w,current().filter);
-      }).catch(()=>{}).finally(()=>{dcArtLoading--;dcPumpArt()});
+        dcDecorateSeasons();
+      }).catch(()=>{dcArtRequested.delete(id)}).finally(()=>{dcArtLoading--;dcPumpArt()});
     }
   }
   const dcArtObserver=new IntersectionObserver(entries=>{
@@ -517,17 +535,21 @@ if (bsOnline) {
       if(feature&&artwork.closest('.visual'))feature.classList.toggle('contained',portrait);
       if(scene&&artwork.closest('.cinBackdrop'))scene.classList.toggle('portraitScene',portrait);
     }
-    const img=event.target,box=img.closest?.('.cinThumb,.subThumb,[data-season-art]');
+    dcCheckWideState(event.target);
+  },true);
+  function dcCheckWideState(img){
+    const box=img.closest?.('.cinThumb,.subThumb,[data-season-art]');
     if(box?.dataset.sgFrame)return;
-    if(!box || !img.naturalWidth || box.closest('.portraitGrid'))return;
+    if(!box || !img.complete || !img.naturalWidth || box.closest('.portraitGrid'))return;
     const portrait=img.naturalWidth/img.naturalHeight<1.3;
     if(box.closest('.portraitCinema'))return;
     img.dataset.wideReady=portrait?'0':'1';box.classList.remove('portraitFallback');img.hidden=portrait;
     box.querySelectorAll('.missing').forEach(n=>n.hidden=!portrait);
-  },true);
+  }
   const dcAfterRender = afterRender;
   afterRender = function(s) {
     dcAfterRender(s);
+    dcDecorateSeasons();
     observeEpisodeShots();
     const library=view.querySelector('.cinemaLibraryResults'),stream=dcActiveStream;
     if(library&&library.scrollHeight<=library.clientHeight+2&&stream?.value?.next&&!stream.pending&&!stream.error){
@@ -547,6 +569,7 @@ if (bsOnline) {
     dcScrollTitle(document.activeElement);
     dcArtObserver.disconnect();
     for(const box of view.querySelectorAll('.cinThumb,.subThumb,[data-season-art]'))dcArtObserver.observe(box);
+    for(const img of view.querySelectorAll('.cinThumb img,.subThumb img,[data-season-art] img'))dcCheckWideState(img);
     if(s.root==='home' && s.filter==='rec' && s.recLoading){
       const page=s.recLoading, e=dcQuery('recommend',{page});
       if(e.value && !e.error && !e.pending){

@@ -778,7 +778,7 @@ if (bsOnline) {
       if(s!==f.route || s.filter!==f.mode) firstShelfFocus=null;
       else if(cached('shelf',{kind:f.mode})?.ready){
         firstShelfFocus=null;
-        if(document.activeElement?.dataset.k==='shelfTab-'+f.mode && collection[f.mode].length)focus('s-'+collection[f.mode][gallery[f.mode]]);
+        if(document.activeElement?.dataset.k==='shelf-layout' && collection[f.mode].length)focus('s-'+collection[f.mode][gallery[f.mode]]);
       }
     }
     if(s.root==='mine')$('footContext').textContent=signed?'当前账号 · '+(account.name||account.mid):'游客模式';
@@ -909,7 +909,7 @@ if (bsOnline) {
       return true;
     }
     if(a==='mineResume'){if(continueItem)playRecord(continueItem.w,continueItem);return true;}
-    if(a==='pickShelf'){const w=W[id];if(w)playRecord(w,shelfRecord(w),false,true);return true;}
+    if(a==='pickShelf'){const w=W[id];if(w)go({type:'detail',id,ep:shelfRecord(w).ep||1,focus:'feature'});return true;}
     if(['mediaLike','mediaLater','follow','collect','watchCollect'].includes(a)) {
       finalizeAction(({mediaLike:'like',mediaLater:'later',follow:'follow',collect:'collect',watchCollect:'collect'})[a],{id});
       return true;

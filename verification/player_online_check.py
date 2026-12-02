@@ -35,7 +35,10 @@ window.BSApi={call:async(op,p)=>{
  if(op==='videoShot')return {images:['https://i0.hdslb.com/bfs/videoshot/shot.jpg'],columns:2,rows:2,times:[0,20,40,60]};
  if(op==='play'){
   window.playRequests=(window.playRequests||0)+1;
-  if(window.testMode==='quality')return {...F.dash,video:[...F.dash.video,{...F.dash.video[0],id:32}],qualities:[...F.dash.qualities,{id:32,label:'高清晰度测试'}]};
+  if(window.testMode==='vip-quality')return {...F.dash,quality:p.qn||16,video:[...F.dash.video,{...F.dash.video[0],id:120}],qualities:[...F.dash.qualities,{id:120,label:'4K 超清',needVip:true}]};
+  if(window.testMode==='quality-denied')return p.qn===32?F.dash:{...F.dash,video:[...F.dash.video,{...F.dash.video[0],id:32}],qualities:[...F.dash.qualities,{id:32,label:'需要授权的测试档'}]};
+  if(window.testMode==='quality')return {...F.dash,quality:p.qn||16,video:[...F.dash.video,{...F.dash.video[0],id:32}],qualities:[...F.dash.qualities,{id:32,label:'高清晰度测试'}]};
+  if(window.testMode==='shiguang-portrait')return F.portrait;
   if(window.testMode==='deny')throw Object.assign(new Error('平台限制访问'),{code:-10403});
   if(['file','resume-file','shiguang-file'].includes(window.testMode))return F.file;
   if(window.testMode==='single')return {...F.dash,audio:[]};
@@ -71,7 +74,7 @@ C['9']=['测试作者','测','#234'];
 W['77']={id:'77',kind:'anime',seasonId:'77',title:'测试作品',count:2,episodes:[{epId:'10',aid:'1',cid:'2',title:'第一话',cover:'https://i0.hdslb.com/bfs/bangumi/one.jpg'},{epId:'11',aid:'1',cid:'3',title:'第二话',cover:'https://i0.hdslb.com/bfs/bangumi/two.jpg',badge:'会员',vip:true}]};
 window.BSDiscovery={register:x=>x,loadSeason:async()=>W['77']};
 window.P={vid,next,room,play:(id='test-video',ep=0,opt={})=>startWatch(id,ep,opt),stop:()=>stopWatch(),jump,cur:()=>current(),pref:setPreference,stack:()=>pages.map(s=>({type:s.type,name:s.name,id:s.id})),reveal:()=>wake(false),
- status:()=>document.getElementById('pKind').textContent,history:()=>progress,panel:k=>openOverlay('watch',{mode:k}),close:()=>finishOverlay(),progress:()=>document.getElementById('pTime').textContent};
+ posterPage:f=>page('shiguangFrame',{frameId:f.id,workKey:f.workKey}),posterSlots:()=>{page('states');view.innerHTML=tile(W['77'],0,'test')+posterList([W['77']])+feature({w:W['77'],title:W['77'].title,source:'',id:'77',action:'item'});},status:()=>document.getElementById('pKind').textContent,history:()=>progress,panel:k=>openOverlay('watch',{mode:k}),close:()=>finishOverlay(),progress:()=>document.getElementById('pTime').textContent};
 history.scrollRestoration='manual'; stamp();
 """
 def generate(tmp):
@@ -97,7 +100,8 @@ def generate(tmp):
     ff('-i',tmp/'file.mp4','-c','copy','-f','flv',tmp/'live.flv')
     mp=tmp/'live.m3u8'
     mp.write_text(re.sub(r'part(\d+)\.ts',r'/__bs/media/part\1',mp.read_text()))
-    return dict(dash=dict(video=tracks[:1],audio=tracks[1:],duration=12,quality=16,qualities=[{'id':16,'label':'测试'},{'id':80,'label':'高清'}]),
+    ff('-i',tmp/'file.mp4','-vf','transpose=1','-c:v','libx264','-threads','1','-c:a','copy','-movflags','faststart',tmp/'portrait.mp4')
+    return dict(portrait=dict(segments=[dict(url='portrait',duration=12)],duration=12,quality=16),dash=dict(video=tracks[:1],audio=tracks[1:],duration=12,quality=16,qualities=[{'id':16,'label':'测试'},{'id':80,'label':'高清'}]),
                 file=dict(segments=[dict(url='file',duration=12),dict(url='file',duration=12)],duration=24,quality=16))
 def run(tmp):
     data=generate(tmp)
@@ -106,7 +110,7 @@ def run(tmp):
     app=app.replace(START,'\n'.join((ROOT/('src/features/'+name+'.js')).read_text(encoding='utf-8') for name in ['discovery','personal','player','shiguang'])+'\n'+STARTUP)
     page=(ROOT/'index.html').read_text()
     page=re.sub(r'<script\b[^>]*>.*?</script>','',page, flags=re.S).replace('</body>','<script src="/stub.js"></script><script src="/src/shiguang-store.js"></script><script src="/test.js"></script></body>')
-    names={'file':'file.mp4','picture':'picture.mp4','sound':'sound.mp4','playlist':'live.m3u8','liveflv':'live.flv'}
+    names={'portrait':'portrait.mp4','file':'file.mp4','picture':'picture.mp4','sound':'sound.mp4','playlist':'live.m3u8','liveflv':'live.flv'}
     names.update({p.stem:p.name for p in tmp.glob('part*.ts')})
     requests=[]
     class Handler(BaseHTTPRequestHandler):
@@ -140,10 +144,10 @@ def run(tmp):
         threading.Thread(target=srv.serve_forever,daemon=True).start()
         browser=pw.chromium.launch(executable_path=os.environ.get('BILIBS_CHROME') or shutil.which('chromium'),args=['--no-sandbox','--autoplay-policy=no-user-gesture-required'])
         results={}; errors=[]
-        for mode in ['dash','file','shiguang','shiguang-file','danmaku','danmaku-segments','resume-dash','resume-file','resume-paused','hls','flv','fallback','single','bad-audio','deny','ep','quality','queue','stack']:
+        for mode in ['dash','file','shiguang','shiguang-file','shiguang-portrait','shiguang-season','input','vip-quality','quality-denied','danmaku','danmaku-segments','resume-dash','resume-file','resume-paused','hls','flv','fallback','single','bad-audio','deny','ep','quality','queue','stack']:
             tab=browser.new_page(); tab.on('pageerror',lambda e:errors.append(str(e)))
             tab.goto('http://127.0.0.1:'+str(srv.server_port)+'/')
-            tab.evaluate('(m)=>{window.testMode=m;if(m==="danmaku")P.pref("density",3);if(m.startsWith("resume-"))window.BSNative={};P.play(m==="ep"?"77":["hls","flv"].includes(m)?"42":"test-video",0,m.startsWith("resume-")?{at:4,restorePaused:m==="resume-paused"}:["hls","flv"].includes(m)?{room:"42"}:{})}',mode)
+            tab.evaluate('(m)=>{window.testMode=m;if(m==="danmaku")P.pref("density",3);if(m.startsWith("resume-"))window.BSNative={};P.play(["ep","shiguang-portrait","shiguang-season"].includes(m)?"77":["hls","flv"].includes(m)?"42":"test-video",0,m.startsWith("resume-")?{at:4,restorePaused:m==="resume-paused"}:["hls","flv"].includes(m)?{room:"42"}:{})}',mode)
             try:
                 if mode in ['single','bad-audio','deny']:
                     tab.wait_for_selector('#mediaError:visible',timeout=35000)
@@ -156,6 +160,7 @@ def run(tmp):
                         results[mode]['recoveredOnExplicitRetry']=True
                 else:
                     tab.wait_for_function("!document.querySelector('#player').classList.contains('loading')&&document.getElementById('video').currentTime>.45 && document.getElementById('video').getVideoPlaybackQuality().totalVideoFrames>0",timeout=40000)
+                    assert tab.evaluate('document.activeElement.dataset.k')=='toggle'
                     detail=tab.evaluate("""()=>{const v=document.getElementById('video');return {time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames,audioBytes:v.webkitAudioDecodedByteCount,status:P.status()}}""")
                     assert detail['audioBytes']>0,detail
                     if mode.startswith('shiguang'):
@@ -169,19 +174,59 @@ def run(tmp):
                         tab.locator('[data-k=sg-capture]').click()
                         tab.wait_for_function('BSShiguang.frames().length===1')
                         stored=tab.evaluate('BSShiguang.frames()[0]')
-                        assert stored['width']==320 and stored['height']==180,stored
+                        assert (stored['width'],stored['height'])==((180,320) if mode=='shiguang-portrait' else (320,180)),stored
                         assert abs(stored['at']-at)<1,stored
                         assert tab.evaluate('video.paused'), 'Capturing must retain pause state'
                         decoded=tab.evaluate('''async()=>{const blob=await BSShiguangStore.picture(BSShiguang.frames()[0].id);const bitmap=await createImageBitmap(blob);const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;c.getContext('2d').drawImage(bitmap,0,0);const a=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let min=255,max=0;for(let i=0;i<a.length;i+=4){min=Math.min(min,a[i]);max=Math.max(max,a[i])}return {width:bitmap.width,height:bitmap.height,range:max-min}}''')
                         assert decoded['range']>100,decoded
+                        if mode=='shiguang-season':
+                            tab.evaluate('f=>P.posterPage(f)',stored);tab.locator('[data-k=sg-poster]').click()
+                            tab.wait_for_function("BSShiguang.posters().has('season:77')");tab.evaluate('P.posterSlots()')
+                            tab.wait_for_selector('.thumb:not(.vertical)[data-sg-poster] img[src^="blob:"]')
+                            assert tab.locator('.thumb:not(.vertical)[data-sg-poster] img').evaluate("n=>getComputedStyle(n).visibility")=='visible'
+                            detail['onlineRecommendationLocalPosterVisible']=True
+                        if mode=='shiguang-portrait':
+                            assert decoded['height']>decoded['width']
+                            tab.evaluate("f=>P.posterPage(f)",stored)
+                            tab.locator('[data-k=sg-poster]').click()
+                            tab.wait_for_function("BSShiguang.posters().has('season:77')")
+                            tab.evaluate('P.posterSlots()')
+                            tab.wait_for_selector('.vertical[data-sg-poster] img[src^="blob:"]')
+                            assert tab.locator('.feature [data-sg-poster]').count()==0
+                            assert tab.locator('.vertical img').evaluate("n=>getComputedStyle(n).objectFit")=='cover'
+                            assert tab.locator('.vertical img').evaluate("n=>getComputedStyle(n).objectPosition")=='50% 50%'
+                            detail.update({'portraitOnlyReplacesPortrait':True,'slotUsesCenteredCover':True})
                         if mode=='shiguang-file':assert 13<=stored['at']<14,stored
                         detail.update({'storedFrame':decoded,'timestamp':stored['at'],'pauseRetained':True,'aggregateOffset':mode=='shiguang-file'})
+                    if mode=='input':
+                        tab.locator('[data-k=sg-capture]').focus();tab.keyboard.press('Escape');tab.keyboard.press('ArrowDown')
+                        assert tab.evaluate('document.activeElement.dataset.k')=='sg-capture'
+                        tab.locator('#seek').focus();before=tab.evaluate('video.paused');tab.keyboard.press('Enter');tab.wait_for_timeout(120)
+                        assert tab.evaluate('video.paused')==before
+                        tab.locator('[data-k=toggle]').click();tab.wait_for_function('video.paused');tab.keyboard.press('Escape')
+                        assert tab.locator('#player').evaluate('n=>n.classList.contains("quiet")')
+                        tab.keyboard.press('Enter');tab.wait_for_function('!video.paused');tab.wait_for_timeout(100)
+                        assert tab.locator('#player').evaluate('n=>n.classList.contains("quiet")')
+                        tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"MediaPause",bubbles:true,cancelable:true}))');tab.wait_for_function('video.paused');tab.keyboard.press('Escape');tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"MediaPlay",bubbles:true,cancelable:true}))')
+                        tab.wait_for_function('!video.paused');assert tab.locator('#player').evaluate('n=>n.classList.contains("quiet")')
+                        detail.update({'captureFocusRestored':True,'seekConfirmNoOp':True,'hiddenPausedConfirmResumesWithoutHud':True,'mediaPlayWithoutHud':True})
+                    if mode in ('vip-quality','quality-denied'):
+                        tab.evaluate("P.panel('quality')");qn='120' if mode=='vip-quality' else '32'
+                        button=tab.locator('[data-act=watchPick][data-id="'+qn+'"]');before=tab.evaluate('({src:video.currentSrc,requests:playRequests,quality:P.cur().quality})')
+                        if mode=='vip-quality':assert button.locator('.qualityBadge').inner_text()=='大会员'
+                        button.click();tab.wait_for_function("document.querySelector('#toast').textContent.includes('切换失败')")
+                        assert tab.evaluate('video.currentSrc')==before['src'];assert tab.evaluate('P.cur().quality')==before.get('quality')
+                        if mode=='vip-quality':assert tab.evaluate('playRequests')==before['requests']
+                        detail.update({'unauthorizedRejected':True,'oldPlaybackPreserved':True,'noFalseQualitySuccess':True})
                     if mode=='danmaku':
                         tab.wait_for_selector('.comments span:text-is("moving")')
                         tab.evaluate('window.movingNode=[...document.querySelectorAll(".comments span")].find(n=>n.textContent==="moving")')
                         x=tab.evaluate('new DOMMatrix(getComputedStyle(movingNode).transform).m41')
                         tab.wait_for_function('video.currentTime>2')
                         assert tab.evaluate('movingNode.isConnected')
+                        smooth=tab.evaluate('''async()=>{const d=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime'),base=d.get.call(video),points=[];Object.defineProperty(video,'currentTime',{configurable:true,get:()=>base+Math.floor((d.get.call(video)-base)/.25)*.25,set:t=>d.set.call(video,t)});try{for(let i=0;i<24;i++){await new Promise(requestAnimationFrame);points.push({t:video.currentTime,x:new DOMMatrix(getComputedStyle(movingNode).transform).m41})}}finally{delete video.currentTime}return {mediaTicks:new Set(points.map(x=>x.t)).size,motionSteps:new Set(points.map(x=>Math.round(x.x*10))).size}}''')
+                        assert smooth['motionSteps']>smooth['mediaTicks']*3,smooth
+                        detail['coarseClockSmoothness']=smooth
                         assert tab.evaluate('new DOMMatrix(getComputedStyle(movingNode).transform).m41')<x
                         count=tab.locator('.comments span').count()
                         assert count>=15,count
@@ -192,15 +237,38 @@ def run(tmp):
                         assert bottom>top+200
                         tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"MediaPause",bubbles:true,cancelable:true}))');tab.wait_for_function('video.paused')
                         tab.wait_for_timeout(100)
-                        paused=tab.evaluate('movingNode.style.transform');tab.wait_for_timeout(200)
-                        assert tab.evaluate('movingNode.style.transform')==paused
+                        paused=tab.evaluate('new DOMMatrix(getComputedStyle(movingNode).transform).m41');tab.wait_for_timeout(200)
+                        assert abs(tab.evaluate('new DOMMatrix(getComputedStyle(movingNode).transform).m41')-paused)<2
                         tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"MediaPlay",bubbles:true,cancelable:true}))');tab.wait_for_function('video.currentTime>4.8')
                         assert tab.locator('.comments span:text-is("fixed-top")').count()==1
                         tab.wait_for_function('video.currentTime>5.2')
                         assert tab.locator('.comments span:text-is("fixed-top")').count()==0
                         tab.evaluate('P.jump(9)');tab.wait_for_selector('.comments span:text-is("seek-marker")')
-                        assert not tab.locator('.comments span:text-is("moving")').count()
-                        detail.update({'stableMovingNodeThroughDenseTraffic':True,'concurrentMessages':count,'noOverlap':True,'fixedLifetimeSeconds':5,'bottomPlacement':True,'pauseAndSeek':True})
+                        assert not tab.evaluate('movingNode.isConnected')
+                        assert tab.locator('.comments span:text-is("moving")').count()==1
+                        edge=tab.evaluate('''()=>{const n=[...document.querySelectorAll('.comments span')].find(n=>n.textContent==='moving'),a=n.getAnimations()[0];a.pause();a.currentTime=11900;window.edgeNode=n;window.edgeMotion=a;return {right:n.getBoundingClientRect().right,left:document.querySelector('.comments').getBoundingClientRect().left}}''')
+                        assert edge['right']>edge['left'],edge
+                        tab.wait_for_timeout(100);assert tab.evaluate('edgeNode.isConnected')
+                        tab.evaluate('edgeMotion.currentTime=12000');tab.wait_for_function('!edgeNode.isConnected')
+                        for area in [50,100]:
+                            tab.evaluate('(a)=>{P.pref("dmArea",a);P.jump(1)}',area)
+                            tab.wait_for_function('document.querySelectorAll(".comments span").length>=5')
+                            extent=tab.evaluate('''()=>({max:Math.max(...[...document.querySelectorAll('.comments span')].map(n=>n.offsetTop+parseFloat(getComputedStyle(n).fontSize))),height:document.querySelector('.comments').clientHeight})''')
+                            assert extent['max']<=extent['height']*area/100+2 and extent['max']>extent['height']*area/100*.75,extent
+                        for at in [2,4,6,8]:
+                            tab.evaluate('(t)=>P.jump(t)',at);tab.wait_for_timeout(80)
+                            assert tab.locator('.comments').is_hidden() and tab.locator('.comments span').count()==0
+                        tab.wait_for_function('!document.querySelector(".comments").hidden')
+                        detail.update({'wholeTextLeavesScreen':True,'halfAndFullExtent':True,'seekDebouncesDanmaku':True})
+                        tab.evaluate("P.panel('dm')")
+                        assert tab.locator('.drawer>p').count()==0
+                        tab.locator('[data-k=dm-dmArea]').click()
+                        assert all(text in tab.locator('#layer').inner_text() for text in ['1/10','1/4','半屏','3/4','全屏'])
+                        tab.locator('[data-k=opt-1]').click()
+                        tab.evaluate('P.close();P.jump(1)')
+                        tab.wait_for_function("document.querySelectorAll('.comments span').length>0")
+                        assert tab.evaluate("[...document.querySelectorAll('.comments span')].every(n=>n.offsetTop+parseFloat(getComputedStyle(n).fontSize)<=document.querySelector('.comments').clientHeight*.25+2)")
+                        detail.update({'displayAreaQuarter':True,'danmakuTitleRemoved':True,'stableMovingNodeThroughDenseTraffic':True,'concurrentMessages':count,'noOverlap':True,'fixedLifetimeSeconds':5,'bottomPlacement':True,'pauseAndSeek':True,'compositorMotionSeconds':12})
                     if mode=='danmaku-segments':
                         tab.wait_for_selector('.comments span:text-is("from-segment-1")')
                         tab.evaluate('window.segmentNode=[...document.querySelectorAll(".comments span")].find(n=>n.textContent==="from-segment-1")')
@@ -257,7 +325,26 @@ def run(tmp):
                         tab.wait_for_function('P.cur().quality==="16" && video.currentTime>.45 && document.querySelector("#mediaError").hidden',timeout=15000)
                         tab.evaluate('P.pref("dm",false)')
                         assert tab.locator('.comments').is_hidden()
-                        detail.update({'manualQuality':16,'onlyAvailableQualities':True,'danmakuOff':True})
+                        tab.evaluate("P.play('next')")
+                        tab.wait_for_function("P.cur().id==='next'&&video.currentTime>.2")
+                        tab.evaluate("P.panel('quality')")
+                        assert tab.locator('[data-act=watchPick][data-id="16"]').get_attribute('aria-pressed')=='true'
+                        tab.evaluate('P.close()')
+                        tab.reload();tab.wait_for_function('!!window.P')
+                        tab.evaluate("window.testMode='quality';P.play()")
+                        tab.wait_for_function('video.currentTime>.2')
+                        tab.evaluate("P.panel('quality')")
+                        assert tab.locator('[data-act=watchPick][data-id="16"]').get_attribute('aria-pressed')=='true'
+                        tab.evaluate('P.close()')
+                        tab.evaluate("P.panel('quality')")
+                        tab.locator('[data-act=watchPick][data-id="32"]').click()
+                        tab.wait_for_function("P.cur().quality==='32'&&video.readyState>=3")
+                        tab.evaluate("window.testMode='file';P.play('next')")
+                        tab.wait_for_function("P.cur().id==='next'&&video.currentTime>.2&&!document.querySelector('#player').classList.contains('loading')")
+                        tab.evaluate("P.panel('quality')")
+                        assert tab.locator('[data-act=watchPick][data-id="auto"]').get_attribute('aria-pressed')=='true'
+                        tab.evaluate('P.close()')
+                        detail.update({'rememberedQualityUnavailableFallsBack':True,'qualitySurvivesRestart':True,'manualQuality':16,'onlyAvailableQualities':True,'danmakuOff':True})
                     if mode=='ep':
                         tab.evaluate("P.panel('episodes')")
                         assert tab.locator('[data-k=wep-2] .episodeBadge').inner_text()=='大会员专享'
@@ -293,6 +380,10 @@ def run(tmp):
                                 tab.evaluate('P.reveal()');tab.keyboard.press('Escape')
                                 assert len(tab.evaluate('P.stack()'))==len(stack)
                                 assert tab.locator('#player').evaluate('n=>n.classList.contains("quiet")')
+                                assert tab.locator('#playExitHint').count()==0
+                                tab.keyboard.press('Escape')
+                                assert tab.locator('#playExitHint').is_visible()
+                                assert len(tab.evaluate('P.stack()'))==len(stack)
                             else:tab.locator('[data-k=authorTab-video]').focus()
                             tab.keyboard.press('Escape')
                             tab.wait_for_function('n=>P.stack().length===n',arg=len(stack)-1)

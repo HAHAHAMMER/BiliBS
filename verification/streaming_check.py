@@ -37,7 +37,7 @@ def run():
         pg.locator('#view .tile').first.click()
         pg.wait_for_selector('#mediaError:visible')
         pg.evaluate("Date.now=()=>new Date().getTime()+3600000;BSDiscovery.invalidate('recommend')")
-        pg.keyboard.press('Escape');pg.keyboard.press('Escape')
+        pg.keyboard.press('Escape');pg.keyboard.press('Escape');pg.keyboard.press('Escape')
         pg.wait_for_selector('#view .tile')
         assert pg.locator('#view .tile').evaluate_all('a=>a.map(n=>n.dataset.id)')==ids
         assert pg.evaluate('streamTest.calls.filter(x=>x.op==="recommend").length')==calls

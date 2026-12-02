@@ -26,8 +26,8 @@ window.accountTest={writes:[],reads:[],later:true,liked:false,confirm:false,dela
 const t=window.accountTest;
 const video={id:'BV1xx411c7mD',kind:'video',bvid:'BV1xx411c7mD',aid:'27',cid:'201',title:'接口视频',artist:'测试作者',mid:'11',duration:300,cover:'https://i0.hdslb.com/bfs/archive/abc.jpg',wide:'https://i0.hdslb.com/bfs/archive/abc.jpg'};
 const person={id:'11',mid:'11',kind:'author',title:'测试作者',desc:'简介',following:false};
-const seasons=Array.from({length:19},(_,i)=>({id:String(700+i),seasonId:String(700+i),title:'测试剧集 '+(i+1),kind:'anime',count:3}));
-const detail=id=>({...seasons.find(x=>x.id===id),following:true,episodes:[1,2,3].map((n)=>({title:String(n),epId:id+n,cid:id+n+'0',aid:'27'}))});
+const seasons=Array.from({length:19},(_,i)=>({id:String(700+i),seasonId:String(700+i),title:'测试剧集 '+(i+1),kind:'anime',count:3,score:9.1}));
+const detail=id=>({...seasons.find(x=>x.id===id),id,seasonId:id,kind:Number(id)>=800?'drama':'anime',title:'测试剧集 '+id,wide:'https://i0.hdslb.com/bfs/bangumi/wide'+id+'.jpg',vip:true,following:true,episodes:[1,2,3].map((n)=>({title:String(n),epId:id+n,cid:id+n+'0',aid:'27'}))});
 const folders=[{id:'32',folderId:'32',title:'测试收藏夹',count:1,selected:false}];
 const history=[{...seasons[0],kid:'pgc_700',page:1,epId:'7002',cid:'70020',viewAt:200,duration:120,progress:7},{...seasons[0],kid:'pgc_700',page:1,epId:'7001',cid:'70010',viewAt:100,duration:120,progress:-1}];
 const post={id:'99',kind:'post',postType:'image',title:'一条图文',desc:'完整的正文',artist:'测试作者',mid:'11',images:[],published:100,commentId:'991',commentType:17,commentCount:3};
@@ -167,9 +167,8 @@ def run():
             pg.keyboard.press('PageUp');key('s-700').focus()
             pg.evaluate('accountTest.observePlay()')
             pg.keyboard.press('Enter')
-            pg.wait_for_function('!!accountTest.played')
-            play=pg.evaluate('accountTest.played')
-            check('云历史按真实分集 ID 精确续播',play['id']=='700' and play['ep']==2 and play['at']==7 and play['epId']=='7002')
+            pg.wait_for_function("accountTest.route().type==='detail'")
+            check('片单确认只进入详情而不直接播放',pg.evaluate("accountTest.route().id==='700' && !accountTest.played"))
             pg.evaluate("accountTest.root('mine');accountTest.seedLocal();accountTest.open('history',{origin:'cloud'})")
             pg.wait_for_selector('.histRow')
             check('同一季不同分集保留独立记录',pg.locator('.histRow').count()==2)
@@ -242,19 +241,31 @@ def run():
             check('作者资料与空直播选项可用',key('follow-toggle').is_visible())
             pg.evaluate("accountTest.open('shelf',{filter:'anime'})")
             pg.locator('.shelfCell').first.wait_for()
-            key('shelfTab-anime').focus()
+            key('shelf-layout').focus()
             check('片单导航聚焦时全部保持竖版',pg.locator('.shelfCell.expanded').count()==0)
             cell=pg.locator('.shelfCell .coverKey').first;cell.focus()
-            check('只有当前聚焦作品展开',pg.locator('.shelfCell.expanded').count()==1)
-            key('shelfTab-anime').focus()
+            check('聚焦作品不再展开或预览',pg.locator('.shelfCell.expanded, .shelfCell video').count()==0)
+            pg.keyboard.press('ArrowUp');check('首行向上直接到海报切换',pg.evaluate("document.activeElement.dataset.k==='shelf-layout'"))
+            key('shelf-layout').click()
+            check('追番可切换横版',pg.locator('.shelfPoster.landscape').count()>0)
+            pg.wait_for_function("document.querySelector('.shelfPoster.landscape img')?.naturalWidth>0 && getComputedStyle(document.querySelector('.shelfPoster.landscape img')).visibility==='visible'")
+            check('横版首次自动加载无需进详情',pg.locator('.shelfPoster.landscape img').first.evaluate("n=>getComputedStyle(n).visibility!=='hidden'"))
+            check('追番没有追剧兄弟页签和无效详情入口',pg.locator('[data-k=shelfTab-drama],[data-k=shelf-more]').count()==0)
+            check('海报显示小会员角标与真实评分',pg.locator('.seasonVip').first.inner_text()=='会员' and pg.locator('.seasonScore').first.inner_text()=='9.1' and pg.locator('.seasonEpisodes').count()==0)
+            key('shelf-layout').click()
+            check('追番可切回竖版',pg.locator('.shelfPoster.portrait').count()>0)
+            key('shelf-layout').focus()
             check('离开作品即收起横版',pg.locator('.shelfCell.expanded').count()==0)
-            key('shelfTab-drama').focus()
+            pg.evaluate("accountTest.open('shelf',{filter:'drama'})")
             pg.locator('.shelfCell').first.wait_for()
-            key('shelfTab-drama').focus()
+            key('shelf-layout').focus()
             check('追剧导航聚焦时也保持竖版',pg.locator('.shelfCell.expanded').count()==0)
             pg.locator('.shelfCell .coverKey').first.focus()
-            check('追剧只有聚焦作品展开',pg.locator('.shelfCell.expanded').count()==1)
-            key('shelfTab-drama').focus()
+            check('追剧聚焦保持固定海报且无预览',pg.locator('.shelfCell.expanded, .shelfCell video').count()==0)
+            key('shelf-layout').click()
+            check('追剧可切换横版',pg.locator('.shelfPoster.landscape').count()>0)
+            key('shelf-layout').click()
+            key('shelf-layout').focus()
             check('追剧焦点离开后收起',pg.locator('.shelfCell.expanded').count()==0)
 
 

@@ -299,7 +299,7 @@ if (bsOnline) {
     player.classList.toggle('loading',waiting);player.setAttribute('aria-busy',String(waiting));
     player.classList.toggle('failed',failed);
     if(wasWaiting&&!waiting&&!failed&&!overlay&&!player.contains(document.activeElement))
-      focus(p.route.room?'toggle':'seek',false);
+      focus('toggle',false);
     $('pKind').textContent = [p.route.room?'直播间':W[p.route.id]?'影视作品':'视频投稿',text].filter(Boolean).join(' · ');
     $('mediaError').hidden = !failed;
     if (failed) {
@@ -358,7 +358,7 @@ if (bsOnline) {
     return choices.sort((a,b)=>Number(b.type==='hls')-Number(a.type==='hls'));
   }
   const restriction = err => ['DRM_REQUIRED','ROOM_RESTRICTED','PLATFORM_CHECK','AUTH','LOGIN','PERMISSION','PAY','VIP','REGION','RISK','DRM','FORBIDDEN','RESTRICTED','NOT_FOUND'].includes(String(err?.code).toUpperCase()) || [-101,-10403,-403,-412,-352].includes(Number(err?.code));
-  async function loadMain(p,reset=false) {
+  async function loadMain(p,reset=false,approved=null) {
     const token=++p.token;
     const valid=()=>isCurrent(p)&&token===p.token;
     if (p.ready) { p.at=position(p); p.paused=video.paused&&!video.ended; }
@@ -372,9 +372,10 @@ if (bsOnline) {
       paintTitle(p); updateControls();
       if (!p.ancillary) { p.ancillary=true; loadAncillary(p); }
       const id=p.ids;
-      const qn=Number(p.quality)||0;
+      let qn=Number(p.quality)||0;
       let result;
-      if(p.route.room) result=await api('livePlay',{roomId:id.roomId,...(qn?{qn}:{})});
+      if(approved)result=approved;
+      else if(p.route.room) result=await api('livePlay',{roomId:id.roomId,...(qn?{qn}:{})});
       else {
         try {result=await api('play',{...id,format:'dash',qn:qn||80});}
         catch(e){
@@ -384,6 +385,10 @@ if (bsOnline) {
       }
       if (!valid()) return;
       p.result=result; p.trial=!!result.preview;
+      if(qn&&p.rememberedQuality){
+        const available=p.route.room?chooseLive(result).some(c=>Number(c.quality)===qn):dashChoices(result,qn,prefs).length>0||Number(progressiveChoice(result)?.quality)===qn;
+        if(!available){qn=0;p.quality='auto';}
+      }
       const matchingResume=(result.lastPlayCid&&String(result.lastPlayCid)===String(id.cid))||
         (id.epId&&result.lastPlayEpId&&String(result.lastPlayEpId)===String(id.epId));
       if (!p.explicitStart && !p.at && !p.route.room && matchingResume && result.lastPlayTime>0) p.at=result.lastPlayTime;
@@ -520,54 +525,81 @@ if (bsOnline) {
     }
     poll();
   }
+  // The compositor moves each line continuously; media.currentTime on TV
+  // WebViews may advance in coarse steps and must not drive transform per frame.
   paintComments = function() {
     const p=session,box=player.querySelector('.comments');
+    const tick=performance.now();
+    if(p&&(video.seeking||tick<(p.dmSeekUntil||0))){box.hidden=true;return;}
+    if(p&&tick<(p.dmNextTick||0))return;if(p)p.dmNextTick=tick+80;
     if(p?.ready&&prefs.dm)loadDanmaku(p);
-    if(!p||!p.ready||!prefs.dm||!p.messages.length){box.hidden=true;if(p)p.dmState=null;if(box.childElementCount)box.replaceChildren();return;}
+    if(!p||!p.ready||!prefs.dm||!p.messages.length){box.hidden=true;for(const row of p?.dmState?.active||[])row.motion?.cancel();if(p)p.dmState=null;if(box.childElementCount)box.replaceChildren();return;}
     const now=p.route.room?performance.now()/1000:position(p),messages=p.messages;
-    const density=Math.min(3,Math.max(1,Number(prefs.density)||2)),size=prefs.dmSize;
+    const density=Math.min(3,Math.max(1,Number(prefs.density)||2)),size=prefs.dmSize,area=[0,25,50,75,100].includes(prefs.dmArea)?prefs.dmArea:100;
     box.hidden=false;
     let state=p.dmState;
-    const cursor=()=>{let lo=0,hi=messages.length;while(lo<hi){const mid=(lo+hi)>>>1;if(messages[mid].time<now-8)lo=mid+1;else hi=mid;}return lo;};
-    if(!state||state.density!==density||state.size!==size||now<state.last-.1||now-state.last>1.2){
-      const width=box.clientWidth||1440,height=box.clientHeight||600,rowHeight=size+10,bottomLanes=density;
-      const lanes=Math.max(1,Math.floor((Math.floor(height/rowHeight)-bottomLanes)*[.35,.65,1][density-1]));
+    const cursor=()=>{let lo=0,hi=messages.length;while(lo<hi){const mid=(lo+hi)>>>1;if(messages[mid].time<now-12)lo=mid+1;else hi=mid;}return lo;};
+    if(!state||state.density!==density||state.area!==area||state.size!==size||now<state.last-1){
+      const width=box.clientWidth||1440,height=Math.max(size+10,(box.clientHeight||600)*(area===0?.1:area/100)),rowHeight=Math.ceil(size*1.2)+8;
+      const totalLanes=Math.max(1,Math.floor(height/rowHeight)),bottomLanes=Math.min(density,totalLanes);
+      const lanes=totalLanes;
       const measure=document.createElement('canvas').getContext('2d');measure.font='650 '+size+'px '+getComputedStyle(box).fontFamily;
-      state=p.dmState={messages,density,lanes,bottomLanes,rowHeight,size,cursor:cursor(),seen:new Map(),active:[],last:now,width,height,measure,nextLane:0};
+      for(const row of state?.active||[])row.motion?.cancel();
+      state=p.dmState={messages,density,area,lanes,bottomLanes,rowHeight,size,cursor:cursor(),seen:new Map(),active:[],last:now,width,height,measure,nextLane:0,opacity:null};
       box.replaceChildren();
     }
-    // Newly fetched segments may contain messages already on screen. Keep
-    // those nodes and only schedule unseen messages from the playback window.
     if(state.messages!==messages){state.messages=messages;state.cursor=cursor();}
-    state.last=now;box.style.opacity=prefs.opacity;
-    state.active=state.active.filter(row=>{if(row.end>now)return true;row.node.remove();return false;});
+    state.last=now;if(state.opacity!==prefs.opacity){box.style.opacity=prefs.opacity;state.opacity=prefs.opacity;}
+    state.active=state.active.filter(row=>{if(row.motion?(row.motion.currentTime||0)<row.duration*1000:row.end>now)return true;row.motion?.cancel();row.node.remove();return false;});
     if(state.cleaned!==Math.floor(now)){state.cleaned=Math.floor(now);for(const [id,end] of state.seen)if(end<=now)state.seen.delete(id);}
-    while(state.cursor<messages.length&&messages[state.cursor].time<=now){
-      const m=messages[state.cursor++],mode=[4,5,6].includes(Number(m.mode))?Number(m.mode):1,fixed=mode===4||mode===5,duration=fixed?5:8,id=dmKey(m);
-      if(m.time+duration<=now||state.seen.has(id))continue;
+    let end=state.cursor;while(end<messages.length&&messages[end].time<=now)end++;
+    const due=messages.slice(state.cursor,end);state.cursor=end;
+    due.sort((a,b)=>Number([4,5].includes(Number(b.mode)))-Number([4,5].includes(Number(a.mode))));
+    for(const m of due){
+      const mode=[4,5,6].includes(Number(m.mode))?Number(m.mode):1,fixed=mode===4||mode===5,duration=fixed?5:12,id=dmKey(m);
+      if(m.time+duration<=now||state.seen.has(id)||state.active.some(row=>row.id===id))continue;
       state.seen.set(id,m.time+duration);
       const band=mode===4?'bottom':'top',count=mode===4?state.bottomLanes:state.lanes;
-      const width=Math.ceil(state.measure.measureText(m.text).width)+2,speed=(state.width+width)/8,gap=density===1?64:density===2?36:20;
+      let width=Math.ceil(state.measure.measureText(m.text).width)+4;const speed=(state.width+width+8)/duration,gap=density===1?64:density===2?36:20;
       const x=state.width-(now-m.time)*speed;
       let lane=-1;
       for(let n=0;n<count;n++){
-        const candidate=(state.nextLane+n)%count,rows=state.active.filter(row=>row.band===band&&row.lane===candidate);
+        const index=(state.nextLane+n)%count,candidate=mode===4?Math.max(0,state.lanes-1-index):index,rows=state.active.filter(row=>row.lane===candidate);
         if(rows.every(row=>!fixed&&row.mode===mode&&x-(state.width-(now-row.start)*row.speed+row.width)>=gap&&x-speed*(row.end-now)>=gap)){lane=candidate;break;}
       }
       if(lane<0)continue;
       state.nextLane=lane+1;
-      const n=document.createElement('span');n.textContent=m.text;
-      n.style.fontSize=size+'px';n.style.top=(mode===4?Math.max(0,state.height-(lane+1)*state.rowHeight):lane*state.rowHeight)+'px';
-      n.style.color=typeof m.color==='string'&&/^#[\da-f]{6}$/i.test(m.color)?m.color:Number.isInteger(m.color)?'#'+(m.color&0xffffff).toString(16).padStart(6,'0'):'#fff';
-      box.append(n);
-      state.active.push({node:n,width,speed,start:m.time,end:m.time+duration,mode,band,lane});
+      const node=document.createElement('span');node.textContent=m.text;
+      node.style.fontSize=size+'px';node.style.top=lane*state.rowHeight+'px';
+      node.style.color=typeof m.color==='string'&&/^#[\da-f]{6}$/i.test(m.color)?m.color:Number.isInteger(m.color)?'#'+(m.color&0xffffff).toString(16).padStart(6,'0'):'#fff';
+      box.append(node);width=node.offsetWidth+4;
+      let motion;
+      if(fixed)node.style.transform='translate3d('+((state.width-width)/2)+'px,0,0)';
+      else{
+        const from=mode===6?-width:state.width+4,to=mode===6?state.width+4:-width;
+        motion=node.animate([{transform:'translate3d('+from+'px,0,0)'},{transform:'translate3d('+to+'px,0,0)'}],{duration:duration*1000,fill:'both',easing:'linear'});
+        motion.currentTime=Math.max(0,(now-m.time)*1000);
+      }
+      state.active.push({node,motion,width,speed:(state.width+width+4)/duration,id,duration,start:m.time,end:m.time+duration,mode,band,lane});
     }
-    for(const row of state.active){
-      const fraction=(now-row.start)/8;
-      const x=row.mode===4||row.mode===5?(state.width-row.width)/2:row.mode===6?-row.width+fraction*(state.width+row.width):state.width-fraction*(state.width+row.width);
-      row.node.style.transform='translate3d('+x+'px,0,0)';
+    const paused=!p.route.room&&(video.paused||video.readyState<3||video.seeking||p.dmStalled),rate=p.route.room?1:video.playbackRate;
+    for(const row of state.active)if(row.motion){
+      const animation=row.motion;
+      if(animation.playbackRate!==rate)animation.updatePlaybackRate(rate);
+      if(paused&&animation.playState==='running')animation.pause();else if(!paused&&animation.playState==='paused')animation.play();
     }
   };
+  function suspendDanmakuSeek(p){
+    if(!p)return;p.dmSeekUntil=performance.now()+400;p.dmNextTick=0;
+    for(const row of p.dmState?.active||[])row.motion?.cancel();p.dmState=null;
+    const box=player.querySelector('.comments');box.hidden=true;box.replaceChildren();
+  }
+  video.addEventListener('seeking',()=>suspendDanmakuSeek(session));
+  for(const type of ['pause','playing','waiting','ratechange','seeked'])video.addEventListener(type,()=>{
+    if(!session)return;
+    if(type==='waiting')session.dmStalled=true;else if(type==='playing')session.dmStalled=false;
+    session.dmNextTick=0;paintComments();
+  });
   window.addEventListener('resize',()=>{if(session)session.dmState=null;});
 
   rememberPlayback = function(forceCloud=false) {
@@ -598,9 +630,10 @@ if (bsOnline) {
   };
   stopWatch = function() {
     if (!session) return;
+    for(const row of session.dmState?.active||[])row.motion?.cancel();
     rememberPlayback(true); stopEpisodePreview(); clearTimeout(session.chatTimer);clearTimeout(session.bufferTimer);
     clearTimeout(session.intentTimer);session.token++; session=null; activeMedia=null; playingRoute=null; previewSeek=null;
-    clearTimeout(hudTimer); cancelCountdown(); clearOutput(video);
+    clearPlaybackExit();clearTimeout(hudTimer); cancelCountdown(); clearOutput(video);
     $('mediaError').hidden=true; player.querySelector('.comments').replaceChildren(); player.classList.remove('quiet','loading','failed','withShelf');
   };
   startWatch = function(id,ep=0,opts={}) {
@@ -609,7 +642,7 @@ if (bsOnline) {
     const visible=[...view.querySelectorAll('[data-act="play"]')].map(n=>n.dataset.id).filter(x=>V[x]);
     const {push:pushRoute,...settings}=opts;
     const s={type:'player',id,ep:W[id]?Math.max(1,Number(ep)||1):Number(ep)||0,
-      focus:opts.room?'toggle':'seek',queue:[...new Set([id,...visible])],...settings};
+      focus:'toggle',queue:[...new Set([id,...visible])],...settings};
     if(current().type==='player'&&!pushRoute) { stopWatch(); pages[pages.length-1]=s;stamp();render(); }
     else go(s);
   };
@@ -620,13 +653,13 @@ if (bsOnline) {
       stopWatch();
       const prior=progress[playKey(s)], at=s.room?0:sec(s.at??(prior&&!prior.done?prior.t:0));
       const p=session={route:s,token:0,ready:false,at,explicitStart:s.at!=null||!!prior,paused:!!s.restorePaused,ended:false,
-        quality:s.room?(s.liveQuality||'auto'):(s.quality||'auto'),line:s.line,related:[],messages:[],chatState:'正在获取',paintKey:null,cloudTime:Date.now(),cloudPosition:-1};
+        rememberedQuality:!s.quality&&!s.liveQuality,quality:s.room?(s.liveQuality||prefs.liveQuality||'auto'):(s.quality||prefs.playQuality||'auto'),line:s.line,related:[],messages:[],chatState:'正在获取',paintKey:null,cloudTime:Date.now(),cloudPosition:-1};
       activeMedia=key;playingRoute=s;previewSeek=null;
       setStatus(p,'正在获取片源'); paintTitle(p); loadMain(p);
     } else { session.route=s; playingRoute=s; }
     document.querySelector('.timelineRow').hidden=!!s.room;
     $('seek').dataset.row='seek';
-    updateControls(); updateProgress(); paintComments(); wake(); focus(s.focus||(s.room?'toggle':'seek'),false);
+    updateControls(); updateProgress(); paintComments(); wake(); focus(s.focus||'toggle',false);
   };
   hasEpisodes=s=>!s.room&&episodeList(s).length>1;
   relatedVideos=s=>[...new Set([...(session?.related||[]),...(s.queue||[])])].filter(id=>id!==s.id&&V[id]).slice(0,24).map(id=>V[id]);
@@ -654,7 +687,9 @@ if (bsOnline) {
   }
   toggle=function(){
     if(!session)return;
+    if(player.classList.contains('quiet')&&session.paused&&!session.ended){requestPlayback(session,false);return;}
     wake(false);
+    focus('toggle',false);
     if(!$('mediaError').hidden)return;
     requestPlayback(session,!session.paused && !session.ended);
   };
@@ -678,6 +713,7 @@ if (bsOnline) {
   jump=function(time){
     const p=session;
     if(!p||p.route.room||!Number.isFinite(time))return;
+    suspendDanmakuSeek(p);
     const d=total(p),target=Math.max(0,d?Math.min(d-.05,time):time);
     if(!p.ready){p.at=target;return;}
     p.paused=video.paused&&!video.ended;
@@ -763,6 +799,13 @@ if (bsOnline) {
     window.BSPersonal?.action(kind,{id:s.id,aid:w.aid,mid:w.host||w.author,seasonId:w.seasonId}).then(()=>{if(isCurrent(p))updateControls();});
   };
 
+  const vipQualityIds=new Set([112,116,120,125,126,127]);
+  function qualityMeta(p,id){return {needVip:vipQualityIds.has(Number(id)),...((p.result?.qualities||[]).find(q=>Number(q.id)===Number(id))||{})};}
+  function qualityDenied(meta){
+    if(meta.needVip&&window.BSPersonal?.account?.vip!==true)return '切换失败，该画质需要大会员';
+    if(meta.needLogin&&!signed)return '切换失败，该画质需要登录';
+    return '';
+  }
   const v6Panel=watchPanel;
   watchPanel=function(o){
     const p=session;
@@ -778,11 +821,11 @@ if (bsOnline) {
         options.push({id:'auto',label:'自动（兼容优先）',on:true});
         const labels=new Map((result.qualities||[]).map(q=>[Number(q.id),q.label]));
         for(const id of playable)if(id&&!labels.has(id))labels.set(id,'画质 '+id);
-        for(const [id,label] of labels)if(playable.has(id)||p.verified?.has(id))options.push({id:String(id),label,on:true});
+        for(const [id,label] of labels){const meta=qualityMeta(p,id);if(playable.has(id)||p.verified?.has(id)||meta.needVip)options.push({id:String(id),label,on:true,vip:meta.needVip});}
       }
       if(!isLine&&p.verified)for(const q of options)if(p.verified.has(Number(q.id))) {q.on=true;q.label=q.label.replace(' · 未提供可用地址','');}
       const selected=String(isLine?(p.choice?[p.choice.format,p.choice.codec,p.choice.line].join('/'):''):p.quality);
-      let body=options.map((q,i)=>q.on?op('wp-'+i,'wp'+i,'watchPick',q.id,q.label,selected===q.id):
+      let body=options.map((q,i)=>q.on?b('wp-'+i,'wp'+i,'watchPick',q.id,'<span>'+esc(q.label)+'</span>'+(q.vip?'<i class="qualityBadge">大会员</i>':''),'op qualityOption'+(selected===q.id?' chosen':''),'aria-pressed="'+(selected===q.id)+'"'):
         '<div class="lockedTier">'+esc(q.label)+'</div>').join('')||empty('暂无线路');
       return {title:isLine?'直播线路':'播放画质',desc:'',body,initial:'wp-'+Math.max(0,options.findIndex(q=>q.id===selected&&q.on))};
     }
@@ -848,12 +891,28 @@ if (bsOnline) {
       })();return;
     }
     if(a==='watchPick'&&['quality','line'].includes(overlay?.mode)){
-      const kind=overlay.mode;
-      completeOverlay(()=>{
+      const kind=overlay.mode,o=overlay;
+      const commit=result=>completeOverlay(()=>{
         if(kind==='line'){p.line=id;p.route.line=id;}
-        else {p.quality=id;p.route[p.route.room?'liveQuality':'quality']=id;}
-        loadMain(p,true);wake();
-      });return;
+        else {p.rememberedQuality=false;p.quality=id;p.route[p.route.room?'liveQuality':'quality']=id;prefs[p.route.room?'liveQuality':'playQuality']=id;storePrefs();}
+        loadMain(p,true,result);wake();
+      });
+      if(kind!=='quality'||id==='auto'||p.route.room){commit(null);return;}
+      const denied=qualityDenied(qualityMeta(p,id));if(denied){notice(denied,2500);return;}
+      if(p.selectingQuality)return;p.selectingQuality=true;
+      (async()=>{
+        try{
+          let result;
+          try{result=await api('play',{...p.ids,qn:Number(id),format:'dash'});}catch(e){if(e.code!=='NO_STREAM')throw e;result=await api('play',{...p.ids,qn:Number(id),format:'progressive'});}
+          if(!isCurrent(p)||overlay!==o)return;
+          const meta=(result.qualities||[]).find(q=>Number(q.id)===Number(id))||qualityMeta(p,id),denied=qualityDenied(meta);
+          if(denied)throw Error(denied);
+          const exact=dashChoices(result,Number(id),prefs).length>0||Number(progressiveChoice(result)?.quality)===Number(id);
+          if(!exact||Number(result.quality)&&Number(result.quality)!==Number(id))throw Error('切换失败，平台未授权所选画质');
+          commit(result);
+        }catch(e){if(isCurrent(p)&&overlay===o)notice(e.message?.startsWith('切换失败')?e.message:'切换失败，'+(e.message||'平台未提供该画质'),3000);}
+        finally{p.selectingQuality=false;}
+      })();return;
     }
     baseWatchAction(a,id,k);
   };

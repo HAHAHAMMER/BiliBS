@@ -55,6 +55,49 @@ def main():
             candidates=ev('[...document.querySelectorAll(".cinPick[data-id]")].slice(0,8).map(n=>n.dataset.id)') or []
         else:
             candidates=until(lambda:ev('[...document.querySelectorAll("[data-k^=rec-][data-act=play]")].slice(0,8).map(n=>n.dataset.k)') or None,65)
+        if not args.demo and args.count==0:
+            saved_player_prefs=ev("localStorage.getItem('bilibs-v1-online-prefs')")
+            playback_candidate=None
+            for candidate in candidates:
+                click('[data-k='+json.dumps(candidate)+']')
+                state=until(lambda:ev('(()=>{const v=document.getElementById("video");return !document.getElementById("mediaError").hidden?"unavailable":v.readyState>=3&&!v.paused&&!document.getElementById("player").classList.contains("loading")?"ready":""})()'),40)
+                if state=='ready':playback_candidate=candidate;break
+                report.setdefault('unavailable',[]).append({'item':candidate,'status':ev('document.getElementById("pKind").textContent')})
+                for _ in range(4):
+                    if ev('document.getElementById("player").hidden'):break
+                    key(4)
+                until(lambda:ev('document.getElementById("player").hidden'))
+            if not playback_candidate:raise RuntimeError('No current recommendation supplied a playable stream')
+            ev('document.querySelector("[data-k=sg-capture]").focus()');key(4)
+            assert ev('document.getElementById("player").classList.contains("quiet")')
+            direction(20,'sg-capture')
+            ev('document.getElementById("seek").focus()');key(23)
+            assert not ev('document.getElementById("video").paused')
+            ev('document.querySelector("[data-k=toggle]").focus()');key(23)
+            until(lambda:ev('document.getElementById("video").paused'))
+            key(4);key(23);until(lambda:ev('!document.getElementById("video").paused'))
+            assert ev('document.getElementById("player").classList.contains("quiet")')
+            direction(20,'toggle')
+            report['checks'].append('Physical D-pad restores capture after hiding HUD; seek Confirm does nothing; hidden paused Confirm resumes without revealing HUD')
+            assert ev('document.activeElement.dataset.k')=='toggle'
+            ev('document.getElementById("player").classList.add("quiet")');key(23)
+            until(lambda:ev('document.getElementById("video").paused && document.activeElement.dataset.k==="toggle"'))
+            key(23);until(lambda:ev('!document.getElementById("video").paused'))
+            click('[data-k=quality]');until(lambda:ev('!!document.querySelector("[data-act=watchPick][aria-pressed=true]")'))
+            quality=ev('document.querySelector("[data-act=watchPick][aria-pressed=true]").dataset.id')
+            key(23);until(lambda:ev('document.getElementById("layer").hidden && document.getElementById("video").readyState>=2'))
+            ev('document.querySelector("[data-k=sg-capture]").focus()');time.sleep(4.6)
+            assert not ev('document.getElementById("player").classList.contains("quiet")')
+            key(4);assert ev('!document.getElementById("playExitHint") && document.getElementById("player").classList.contains("quiet")')
+            key(4);assert ev('!!document.getElementById("playExitHint") && !document.getElementById("player").hidden')
+            key(4);until(lambda:ev('document.getElementById("player").hidden'))
+            click('[data-k='+json.dumps(playback_candidate)+']')
+            until(lambda:ev('document.getElementById("video").readyState>=3 && !document.getElementById("player").classList.contains("loading")'),40)
+            click('[data-k=quality]');until(lambda:ev('!!document.querySelector("[data-act=watchPick][aria-pressed=true]")'))
+            assert ev('document.querySelector("[data-act=watchPick][aria-pressed=true]").dataset.id')==quality
+            key(4);key(4);key(4);key(4);until(lambda:ev('document.getElementById("player").hidden'))
+            if saved_player_prefs is not None:ev("localStorage.setItem('bilibs-v1-online-prefs',"+json.dumps(saved_player_prefs)+")")
+            report['checks'].append('Physical playback keys: Confirm pauses with Play focus, capture focus stays visible beyond ordinary timeout, Back hides HUD without warning, next Back warns, following Back pops one page, selected quality survives reopening')
         for candidate in candidates:
             if len(report['captured'])>=args.count:break
             if args.demo:
@@ -90,7 +133,10 @@ def main():
         if len(album_keys)>=4:
             ev('document.querySelector(".sgAlbum").focus()')
             direction(22,album_keys[1]);direction(22,album_keys[2]);direction(22,album_keys[2])
-            direction(20,album_keys[3]);direction(22,album_keys[3]);direction(21,album_keys[3]);direction(19,album_keys[0])
+            lower=min(5,len(album_keys)-1)
+            direction(20,album_keys[lower]);direction(22,album_keys[lower])
+            lower_left=lower-1 if lower%3 else lower
+            direction(21,album_keys[lower_left]);direction(19,album_keys[lower_left-3])
         ev('document.querySelector("[data-k=sg-start]").focus()')
         direction(22,'sg-select');direction(22,'sg-manage');direction(22,'sg-manage')
         direction(20,album_keys[0]);direction(19,'sg-manage');direction(21,'sg-select')
@@ -160,7 +206,7 @@ def main():
         direction(20,'set-sgStorage');direction(22,'set-sgStorage');key(23)
         assert ev('document.getElementById("layer").hidden')
         direction(19,'set-sgWake');direction(21,'sg-拾光');direction(22,'set-sgRange')
-        for field in ['sgOrder','sgSeconds']+(['sgMinutes'] if original['idle'] else []):
+        for field in ['sgOrder','sgSeconds','sgFit']+(['sgMinutes'] if original['idle'] else []):
             ev('document.querySelector("[data-k=set-'+field+']").focus()');key(23)
             opts=ev('[...document.querySelectorAll("#layer .op[data-k]")].map(n=>n.dataset.k)')
             assert opts

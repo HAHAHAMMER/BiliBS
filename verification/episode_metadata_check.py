@@ -13,7 +13,8 @@ from build_ui import assemble
 
 def run():
     season={'season_id':800,'season_type':1,'title':'测试番剧 第三季','season_title':'第三季',
-            'cover':'https://i0.hdslb.com/bfs/bangumi/season.jpg','episodes':[],'seasons':[]}
+            'cover':'https://i0.hdslb.com/bfs/bangumi/season.jpg','episodes':[],'seasons':[],
+            'rating':{'score':9.3},'badge':'会员','season_status':13,'user_status':{'follow':1}}
     for i,cover in enumerate(['one.jpg','two.jpg','','broken.jpg']):
         season['episodes'].append({'id':100+i,'aid':200+i,'cid':300+i,'bvid':'BVabcdefgh12',
             'title':str(i+1),'long_title':'分集 '+str(i+1),'duration':1200000,
@@ -25,7 +26,7 @@ def run():
       const u=new URL(req.url);let data={};
       if(u.pathname==='/x/web-interface/nav')data={isLogin:true,mid:9,uname:'测试账号'};
       else if(u.pathname==='/pgc/view/web/season')data=rawSeason;
-      else if(u.pathname==='/pgc/season/web/related/recommend')data={season:[]};
+      else if(u.pathname==='/pgc/season/web/related/recommend')data={season:[{...rawSeason,season_id:801,season_type:2,title:'测试电影',rating:{score:9.7}},{...rawSeason,season_id:802,season_type:2,title:'暂无评分电影',rating:null}]};
       else if(u.pathname==='/x/space/bangumi/follow/list')data={list:[rawSeason],total:1};
       else if(u.pathname==='/x/player/videoshot'){
         shotCalls.push(u.searchParams.get('cid'));
@@ -68,11 +69,34 @@ def run():
             open_action('private','shelf')
             pg.wait_for_selector('.shelfCell')
             assert pg.locator('.shelfCell strong').first.inner_text()=='测试番剧 第三季'
+            assert pg.locator('.shelfCell .seasonVip').first.inner_text()=='会员'
+            assert pg.locator('.shelfCell .seasonVip').first.evaluate('n=>n.offsetWidth<=36&&n.offsetHeight<=18')
+            assert pg.locator('.shelfCell .seasonScore').first.inner_text()=='9.3'
+            assert not pg.locator('.seasonEpisodes').count()
+            long_title='路人超能100 第一次灵能咨询所员工旅游～一场缨心灵的疗愈之旅～（OVA2）'
+            pg.evaluate('t=>{rawSeason.title=t;rawSeason.episodes[0].long_title=t;BSDiscovery.invalidate("season")}',long_title)
+            open_action('item','800')
+            pg.wait_for_function('t=>document.querySelector(".detailFeature h1")?.textContent===t',arg=long_title)
+            pg.wait_for_selector('[data-k=collect]')
+            assert pg.locator('[data-id="801"] .seasonScore').inner_text()=='9.7'
+            assert not pg.locator('[data-id="802"] .seasonScore').count()
+            for width,height in [(1280,720),(1440,810),(1920,1080)]:
+                pg.set_viewport_size({'width':width,'height':height})
+                metrics=pg.locator('.detailFeature .actions').evaluate('''n=>{
+                  const buttons=[...n.querySelectorAll('button')],r=n.getBoundingClientRect();
+                  return {buttons:buttons.map(b=>{const t=[...b.childNodes].filter(x=>x.nodeType===3&&x.textContent.trim());return {text:b.textContent,lines:t.map(x=>{const range=document.createRange();range.selectNodeContents(x);return range.getClientRects().length}),fits:b.scrollWidth<=b.clientWidth+1,top:b.getBoundingClientRect().top}}),miniFits:[...n.querySelectorAll('.mini')].every(x=>x.getBoundingClientRect().right<=r.right+1)}
+                }''')
+                assert len(metrics['buttons'])==2,metrics
+                assert all(b['fits'] and all(n==1 for n in b['lines']) for b in metrics['buttons']),metrics
+                assert abs(metrics['buttons'][0]['top']-metrics['buttons'][1]['top'])<2,metrics
+                assert metrics['miniFits'],metrics
+                pg.screenshot(path=str(ROOT/f'verification/evidence/117-long-detail-{width}.png'))
             assert not errors,errors
             browser.close()
     finally:http.shutdown();http.server_close()
     return {'officialEpisodeCoversRetained':True,'missingAndFailedCoversUseVideoShot':True,
-            'vipAndLimitedFreeBadges':True,'fullShelfTitle':True,'pageErrors':errors}
+            'vipAndLimitedFreeBadges':True,'fullShelfTitle':True,'compactVipAndScore':True,
+            'movieScoreAndMissingScore':True,'longTitleButtonsSingleLineAtThreeViewports':True,'pageErrors':errors}
 
 
 if __name__=='__main__':

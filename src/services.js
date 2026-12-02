@@ -155,10 +155,14 @@
     const release = text(x.new_ep?.desc || x.new_ep?.index_show || x.index_show || x.newest_ep?.desc);
     const year = String(x.pubtime_year || x.year || x.publish?.release_date || (/上映|首播/.test(release)?release:'')).match(/(?:19|20)\d{2}/)?.[0] || '';
     const premiere=/(?:19|20)\d{2}.*(?:上映|首播|开播)/.test(release)?release:'';
+    const badge=text(x.badge || x.badge_info?.text);
     return {kind, id: seasonId, seasonId, title: text(x.title || x.season_title), premiere,
       cover: https(x.cover || x.pic), wide: https(x.horizontal_cover_169 || x.bkg_cover || x.horizontal_cover_1610 || x.cover_16_9),
       desc: text(x.evaluate || x.desc || x.subTitle || x.description), artist: '', mid: '', duration: 0,
-      release, year, score: num(x.rating?.score ?? x.media_score?.score ?? x.score, null), badge: text(x.badge),
+      release, year, score: num(x.rating?.score ?? x.media_score?.score ?? x.score, null), badge,
+      vip: /会员/.test(badge) || num(x.season_status ?? x.status)===13,
+      count: num(x.total ?? x.total_count ?? x.total_ep ?? (Array.isArray(x.episodes)?x.episodes.length:x.episodes)),
+      episodeLabel: text(x.index_show || x.new_ep?.index_show || x.new_ep?.desc || x.newest_ep?.desc),
       areas: (Array.isArray(x.areas) ? x.areas : []).map(a => text(a.name || a)).filter(Boolean),
       styles: (Array.isArray(x.styles) ? x.styles : []).map(a => text(a.name || a)).filter(Boolean)};
   }
@@ -665,7 +669,13 @@
         if ((dash.video || []).some(drmProtected) || (d.durl || []).some(drmProtected)) throw error('DRM_REQUIRED', '该内容要求平台授权的 DRM 播放器');
         throw error('NO_STREAM', text(d.view_info?.dialog?.desc || d.message) || '平台未提供可播放的视频流');
       }
-      const qualities = (d.accept_quality || []).map((id, i) => ({id: num(id), label: text(d.accept_description?.[i]) || String(id)}));
+      const formats = new Map((d.support_formats || []).map(f => [num(f.quality),f]));
+      const qualityIds = [...new Set([...(d.accept_quality || []).map(Number),...formats.keys()])];
+      const qualities = qualityIds.map(id => {
+        const f=formats.get(id)||{},i=(d.accept_quality || []).map(Number).indexOf(id);
+        return {id, label:text(f.new_description || f.display_desc || d.accept_description?.[i]) || String(id),
+          needVip:f.need_vip==null?[112,116,120,125,126,127].includes(id):bool(f.need_vip),needLogin:bool(f.need_login)===true};
+      });
       return {quality: num(d.quality), format: text(d.format), duration: num(d.timelength) / 1000 || num(dash.duration),
         qualities, video, audio, segments, lastPlayTime: num(d.last_play_time) / 1000, lastPlayCid: id(d.last_play_cid || d.lastPlayCid),
         lastPlayEpId: id(d.last_play_epid || d.last_play_ep_id || d.lastPlayEpId), preview: bool(d.is_preview) === true};

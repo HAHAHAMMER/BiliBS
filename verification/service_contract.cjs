@@ -76,6 +76,9 @@ async function main() {
     assert.equal(r.items[0].kind,'doc'); assert.equal(r.next,3); assert.equal(p.fields.get('release_date'),'[2024-01-01 00:00:00,2025-01-01 00:00:00)');
   });
   await check('catalog',{kind:'anime',year:2024},[ok({list:[season],has_next:0})],(r,p)=>assert.equal(p.fields.get('year'),'[2024,2025)'));
+  await check('catalog',{kind:'anime'},[ok({list:[{...season,badge:'会员',total:24,new_ep:{index_show:'更新至12话'}}],has_next:0})],r=>{
+    assert.equal(r.items[0].vip,true);assert.equal(r.items[0].count,24);assert.equal(r.items[0].episodeLabel,'更新至12话');
+  });
   for(const kind of ['movie','anime','doc','variety'])await check('channelPage',{kind},[ok({modules:[
     {style:'web_banner_v2',items:[{title:'官网横幅',cover:'//i0.hdslb.com/bfs/bangumi/banner.jpg',link:'https://www.bilibili.com/bangumi/play/ss19'},{title:'活动',link:'https://www.bilibili.com/blackboard/era/a.html'}]},
     {style:'web_hot_v2',items:[{...season,title:'官网热播',hover:{img:'//i0.hdslb.com/bfs/archive/wide.jpg'}}]},
@@ -155,6 +158,9 @@ async function main() {
     assert.equal(r.video[0].segmentBase.indexRange,'845-955');assert.equal(r.duration,60);assert.equal(r.qualities[0].label,'高清');
   });
   await check('play',{aid:123,cid:456},[ok({dash:{video:[{...track,baseUrl:'',backupUrl:[media]}]}})],r=>assert.equal(r.video[0].url,media));
+  await check('play',ids,[ok({quality:64,dash:{video:[track]},accept_quality:[64,120],accept_description:['高清','4K'],support_formats:[{quality:120,new_description:'4K 超清',need_vip:1,need_login:1}]})],r=>{
+    assert.equal(r.qualities[1].needVip,true);assert.equal(r.qualities[1].needLogin,true);assert.equal(r.qualities[1].label,'4K 超清');
+  });
   await check('play',{epId:111,format:'progressive'},[packet({code:0,result:{durl:[{url:media,length:1000}],format:'mp4',timelength:1000}})],r=>assert.equal(r.segments[0].duration,1));
   await expectFailure('play',ids,[packet({code:-10403,message:'地区限制'})],-10403);
   await expectFailure('play',ids,[ok({is_drm:true,dash:{video:[track]}})],'DRM_REQUIRED');
