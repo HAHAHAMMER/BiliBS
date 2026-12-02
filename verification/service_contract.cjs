@@ -94,6 +94,7 @@ async function main() {
     assert.equal(r.episodes.length,1); assert.equal(r.extras[0].epId,'112'); assert.equal(r.resume.time,-1); assert.equal(r.episodes[0].duration,96); assert.equal(r.following,true);
   });
   await check('season',ids,[packet({code:0,result:{...season,publish:{pub_time:'2026-11-22'},new_ep:{desc:'2000年09月05日上映'},episodes:[ep]}})],r=>assert.equal(r.year,'2000'));
+  await check('season',ids,[ok({...season,publish:{is_started:0,unknow_pub_date:1,pub_time:'2099-01-01',pub_time_show:'敬请期待'},seasons:[{...season,new_ep:{index_show:'2027年2月5日上映'}}],episodes:[]})],r=>{assert.equal(r.upcoming,true);assert.equal(r.premiere,'2027年2月5日上映');assert.equal(r.platformRelease,'敬请期待');assert(!r.premiere.includes('2099'))});
   await check('related',ids,[ok([video])]); await check('seasonRelated',ids,[ok({season:[season]})]);
   const reply={rpid_str:'501',member:{mid:'42',uname:'评论作者',avatar:'//i0.hdslb.com/face'},content:{message:'正文 <script>文本</script>'},rcount:1,replies:[]};
   await check('comments',{oid:'991',type:17},[ok({top_replies:[reply],replies:[reply],cursor:{all_count:8,is_end:false,pagination_reply:{next_offset:'next-token'}}})],(r,p)=>{

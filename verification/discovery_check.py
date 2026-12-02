@@ -222,7 +222,7 @@ def main():
                 pg.keyboard.press('ArrowDown')
                 pg.keyboard.press('ArrowUp')
                 assert pg.evaluate("document.activeElement.dataset.k")=="channelSub-rec"
-                assert pg.evaluate("document.querySelector('#view').scrollTop")>0
+                pg.wait_for_function("document.querySelector('#view').scrollTop>0")
                 pg.keyboard.press('ArrowUp')
                 assert pg.evaluate("document.activeElement.dataset.row==='filmRail' && document.querySelector('#view').scrollTop===0"),mode
                 assert pg.locator('.cinScene').evaluate("n=>n.getBoundingClientRect().top>=document.querySelector('#view').getBoundingClientRect().top")

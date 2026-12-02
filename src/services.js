@@ -154,7 +154,8 @@
     const kind = typeNames[x.season_type ?? x.media_type ?? x.type] || fallbackKind || 'season';
     const release = text(x.new_ep?.desc || x.new_ep?.index_show || x.index_show || x.newest_ep?.desc);
     const year = String(x.pubtime_year || x.year || x.publish?.release_date || (/上映|首播/.test(release)?release:'')).match(/(?:19|20)\d{2}/)?.[0] || '';
-    return {kind, id: seasonId, seasonId, title: text(x.title || x.season_title),
+    const premiere=/(?:19|20)\d{2}.*(?:上映|首播|开播)/.test(release)?release:'';
+    return {kind, id: seasonId, seasonId, title: text(x.title || x.season_title), premiere,
       cover: https(x.cover || x.pic), wide: https(x.horizontal_cover_169 || x.bkg_cover || x.horizontal_cover_1610 || x.cover_16_9),
       desc: text(x.evaluate || x.desc || x.subTitle || x.description), artist: '', mid: '', duration: 0,
       release, year, score: num(x.rating?.score ?? x.media_score?.score ?? x.score, null), badge: text(x.badge),
@@ -362,7 +363,9 @@
       const extras = visible.filter(x => num(x.section_type) !== 0).map(episode).filter(x => x.epId);
       const progress = d.user_status?.progress;
       const resume = id(progress?.last_ep_id) ? {epId: id(progress.last_ep_id), time: num(progress.last_time), label: text(progress.last_ep_index)} : null;
-      return {...s, wide: s.wide || https(current?.horizontal_cover_169) || episodes[0]?.cover || '',
+      const premiere=s.premiere || text(current?.new_ep?.index_show).match(/(?:19|20)\d{2}.*(?:上映|首播|开播)/)?.[0] || '';
+      return {...s, wide: https(d.horizontal_cover_169)||https(current?.horizontal_cover_169) || episodes[0]?.cover || s.wide || '', premiere,
+        upcoming:bool(d.publish?.is_started)===false&&!episodes.length,platformRelease:text(d.publish?.pub_time_show),
         seasons, episodes, extras, following: bool(d.user_status?.follow), resume};
     },
     async related(p) { return list(await get('/x/web-interface/archive/related', videoId(p)), videoCard); },

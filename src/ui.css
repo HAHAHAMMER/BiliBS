@@ -224,6 +224,13 @@ html[data-mode="online"] .openingArt {-webkit-mask-image:linear-gradient(90deg,t
 html[data-mode="online"] .portraitFallback {position:relative;isolation:isolate}
 html[data-mode="online"] .portraitFallback::before {content:"";position:absolute;inset:-15px;z-index:-1;background:center/cover var(--poster-art);filter:blur(15px) brightness(.5)}
 html[data-mode="online"] .portraitFallback img {object-fit:contain;object-position:center}
+html[data-mode="online"] .subGrid.portraitGrid {grid-template-columns:repeat(6,minmax(0,1fr))}
+html[data-mode="online"] .portraitGrid .subThumb {height:auto;aspect-ratio:3/4}
+html[data-mode="online"] .portraitGrid .subThumb img {object-fit:contain;object-position:center}
+html[data-mode="online"] .portraitGrid .portraitFallback::before {display:none}
+html[data-mode="online"] .thumb[data-season-art],html[data-mode="online"] .cinDesk:not(.portraitCinema) .cinThumb,html[data-mode="online"] .subGrid:not(.portraitGrid) .subThumb {height:auto;aspect-ratio:16/9}
+html[data-mode="online"] [data-season-art] img,html[data-mode="online"] .cinDesk:not(.portraitCinema) .cinThumb img,html[data-mode="online"] .subGrid:not(.portraitGrid) .subThumb img {width:100%;height:100%;object-fit:cover}
+html[data-mode="online"] [data-season-art] img:not([data-wide-ready="1"]),html[data-mode="online"] .cinDesk:not(.portraitCinema) .cinThumb img:not([data-wide-ready="1"]),html[data-mode="online"] .subGrid:not(.portraitGrid) .subThumb img:not([data-wide-ready="1"]) {visibility:hidden}
 html[data-mode="online"] .pairArt {padding:12px;background:#fff;flex:none}
 html[data-mode="online"] .pairArt img {width:252px;height:252px;object-fit:contain}
 html[data-mode="online"] .aboutIdentity {align-items:start}

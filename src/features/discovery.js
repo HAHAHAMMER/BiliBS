@@ -15,6 +15,7 @@ if (bsOnline) {
   const dcOwner = () => signed ? String(window.BSPersonal?.account?.mid || 'signed') : 'guest';
   const dcRegions = {知识:1010,科技:1012,数码:1012,影视:1001,动画:1005,游戏:1008,音乐:1003,生活:1031,美食:1020,舞蹈:1004,体育运动:1018,汽车:1013,旅游:1022,娱乐:1002,动物:1024,时尚:1014,鬼畜:1007,资讯:1009};
   const dcKinds = new Set(['anime','guochuang','movie','drama','doc','variety','season']);
+  const dcSeasonImages=new Map();
   const dcSorts = {'综合排序':'totalrank','最多播放':'click','最新发布':'pubdate'};
   const dcSearchTypes = {video:'video',anime:'media_bangumi',film:'media_ft',person:'bili_user',room:'live_room'};
 
@@ -114,8 +115,12 @@ if (bsOnline) {
     const hero=['spotlight','cinema','feature'].includes(container);
     const physical=Math.max(1920,Math.min(3840,Math.ceil((innerWidth*(window.devicePixelRatio||1))/640)*640));
     const width=hero?physical:({tile:640,rail:384,section:640,folio:384,episode:384,recommendation:384,room:640,dynamic:640})[container];
-    const src=width&&original?original.split('@')[0]+'@'+width+'w'+(hero?'_90q':'')+'.webp':original;
+    let src=width&&original?original.split('@')[0]+'@'+width+'w'+(hero?'_90q':'')+'.webp':original;
+    const rectangular=['resume','history','queue','episode-art','book'].includes(container)||(container==='still'&&cls?.includes('shelfScene'));
+    const seasonId=rectangular&&dcSeasonImages.get(original),owner=seasonId&&W[seasonId];
+    if(owner&&original===owner.cover&&(!owner.wide||owner.wide===owner.cover))src='';
     let markup=dcPaint(container,src,title,cls);
+    if(seasonId)markup=markup.replace('<span ','<span data-season-art="'+esc(seasonId)+'" ');
     if(cls?.includes('portraitFallback'))markup=markup.replace('<span ', '<span style="--poster-art:url('+esc(JSON.stringify(original))+')" ');
     if (['tile','folio','section','room','episode','recommendation','dynamic'].includes(container)) markup=markup.replace('<img ','<img loading="lazy" decoding="async" ');
     // Keep the focused artwork ahead of thumbnails competing for TV bandwidth.
@@ -164,7 +169,7 @@ if (bsOnline) {
     if (mid) {
       const prev = C[mid] || [];
       const name = artist || prev[0] || 'UP 主';
-      C[mid] = [name, esc(Array.from(name)[0] || 'U'), '#496569', kind === 'author' ? String(x.desc || '') : prev[3] || ''];
+      C[mid] = [name, esc(Array.from(name)[0] || 'U'), '#496569', kind === 'author' ? String(x.desc || '') : prev[3] || '',dcSafeImage(x.face)||prev[4]||''];
     }
     const cover = dcSafeImage(x.cover || x.face);
     const out = {...x,id,kind,title:String(x.title || x.name || '未命名'),artist,mid,author:mid,cover,wide:dcSafeImage(x.wide),hero:dcSafeImage(x.hero),still:dcSafeImage(x.still),desc:String(x.desc || '')};
@@ -196,7 +201,7 @@ if (bsOnline) {
     out.types = dcTags(x.styles || x.types);
     out.release = String(x.release || x.indexShow || '');
     // A catalog/search card can arrive after a full season. Do not erase episode metadata.
-    for (const key of ['cover','wide','hero','still','desc','release','year','score']) {
+    for (const key of ['cover','wide','hero','still','desc','release','year','score','premiere','platformRelease']) {
       if (!out[key] && w[key]) out[key] = w[key];
     }
     if (!out.types.length && w.types) out.types = w.types;
@@ -205,6 +210,8 @@ if (bsOnline) {
     } else if (w.episodes) out.episodes = w.episodes;
     out.count = out.episodes?.length ?? (Number(x.count) || 0);
     W[id] = Object.assign(w,out);
+    for(const art of [W[id].cover,W[id].wide,W[id].still,W[id].hero])if(art)dcSeasonImages.set(art,id);
+    while(dcSeasonImages.size>4096)dcSeasonImages.delete(dcSeasonImages.keys().next().value);
     return W[id];
   }
 
@@ -379,7 +386,7 @@ if (bsOnline) {
   }
   function dcTabLabel(tabs,key) {return tabs.find(([id])=>id===key)?.[1] || '';}
   function dcThumbs(rows,key='subwork',numbered=false,year=false,offset=0,portrait=false) {
-    return '<div class="subGrid">'+rows.map((w,i)=>b(key+'-'+w.id,'subWorks'+Math.floor(i/5),w.kind==='video'?'play':'item',w.id,paint(portrait?'folio':'section',portrait?w.cover||w.wide:w.wide||w.still||w.cover,w.title,'subThumb'+(!w.wide&&!w.still?' portraitFallback':''))+'<strong>'+(numbered?'<em>'+pad(i+1+offset)+'</em>':'')+esc(w.title)+'</strong>'+(year&&w.year?'<small>'+esc(w.year)+'</small>':''),'subWork')).join('')+'</div>';
+    return '<div class="subGrid'+(portrait?' portraitGrid':'')+'">'+rows.map((w,i)=>b(key+'-'+w.id,'subWorks'+Math.floor(i/(portrait?6:5)),w.kind==='video'?'play':'item',w.id,paint(portrait?'folio':'section',portrait?w.cover||w.wide:w.wide||w.still||'',w.title,'subThumb'+(!portrait&&!w.wide&&!w.still?' portraitFallback':''))+'<strong>'+(numbered?'<em>'+pad(i+1+offset)+'</em>':'')+esc(w.title)+'</strong>'+(year&&w.year?'<small>'+esc(w.year)+'</small>':''),'subWork')).join('')+'</div>';
   }
   function dcLibraryThumbs(rows,mode) {
     const portrait=mode!=='commentary',columns=portrait?6:3;
@@ -467,10 +474,13 @@ if (bsOnline) {
       const id=dcArtQueue.shift();dcArtLoading++;
       dcLoadSeason(id).then(w=>{
         if(!w)return;
-        for(const box of view.querySelectorAll('.cinThumb,.subThumb')){
-          if(box.closest('[data-id]')?.dataset.id!==id)continue;
-          const image=box.querySelector('img');
-          if(image && w.wide && !box.closest('.portraitCinema')){image.hidden=false;image.src=w.wide;box.classList.remove('portraitFallback')}
+        for(const box of view.querySelectorAll('.cinThumb,.subThumb,[data-season-art]')){
+          if((box.dataset.seasonArt||box.closest('[data-id]')?.dataset.id)!==id)continue;
+          if(w.wide && !box.closest('.portraitCinema,.portraitGrid')){
+            let image=box.querySelector('img');
+            if(!image){image=document.createElement('img');image.alt='';image.decoding='async';box.append(image)}
+            delete image.dataset.wideReady;image.src=dcSafeImage(w.wide.split('@')[0]+'@'+(box.matches('.cinThumb')?384:640)+'w.webp');
+          }
         }
         if(current().root==='cinema' && current().featureId===id && $('cinStage'))$('cinStage').innerHTML=cinemaFeature(w,current().filter);
       }).catch(()=>{}).finally(()=>{dcArtLoading--;dcPumpArt()});
@@ -480,8 +490,8 @@ if (bsOnline) {
     for(const entry of entries){
       if(!entry.isIntersecting)continue;
       dcArtObserver.unobserve(entry.target);
-      if(entry.target.closest('.portraitCinema'))continue;
-      const id=entry.target.closest('[data-id]')?.dataset.id;
+      if(entry.target.closest('.portraitCinema,.portraitGrid'))continue;
+      const id=entry.target.dataset.seasonArt||entry.target.closest('[data-id]')?.dataset.id;
       if(!W[id] || dcArtRequested.has(id))continue;
       dcArtRequested.add(id);dcArtQueue.push(id);
     }
@@ -497,11 +507,19 @@ if (bsOnline) {
   }
   document.addEventListener('focusin',event=>dcScrollTitle(event.target));
   document.addEventListener('load',event=>{
-    const img=event.target,box=img.closest?.('.cinThumb,.subThumb');
-    if(!box || !img.naturalWidth)return;
+    const artwork=event.target;
+    if(artwork.tagName==='IMG'&&artwork.naturalWidth){
+      const feature=artwork.closest('.feature'),scene=artwork.closest('.cinScene');
+      const portrait=artwork.naturalWidth/artwork.naturalHeight<1.3;
+      if(feature&&artwork.closest('.visual'))feature.classList.toggle('contained',portrait);
+      if(scene&&artwork.closest('.cinBackdrop'))scene.classList.toggle('portraitScene',portrait);
+    }
+    const img=event.target,box=img.closest?.('.cinThumb,.subThumb,[data-season-art]');
+    if(!box || !img.naturalWidth || box.closest('.portraitGrid'))return;
     const portrait=img.naturalWidth/img.naturalHeight<1.3;
-    box.classList.toggle('portraitFallback',portrait);
-    if(portrait)box.style.setProperty('--poster-art','url('+JSON.stringify(img.src)+')');
+    if(box.closest('.portraitCinema'))return;
+    img.dataset.wideReady=portrait?'0':'1';box.classList.remove('portraitFallback');img.hidden=portrait;
+    box.querySelectorAll('.missing').forEach(n=>n.hidden=!portrait);
   },true);
   const dcAfterRender = afterRender;
   afterRender = function(s) {
@@ -524,7 +542,7 @@ if (bsOnline) {
     }
     dcScrollTitle(document.activeElement);
     dcArtObserver.disconnect();
-    for(const box of view.querySelectorAll('.cinThumb,.subThumb'))dcArtObserver.observe(box);
+    for(const box of view.querySelectorAll('.cinThumb,.subThumb,[data-season-art]'))dcArtObserver.observe(box);
     if(s.root==='home' && s.filter==='rec' && s.recLoading){
       const page=s.recLoading, e=dcQuery('recommend',{page});
       if(e.value && !e.error && !e.pending){
@@ -674,7 +692,7 @@ if (bsOnline) {
   function dcFilterSources(kind,sub,options) {
     const base = {kind};
     if (sub==='rec' || sub==='all') return [base];
-    if (sub==='opening') return [{kind,order:5}];
+    if (sub==='opening') return [{kind,order:6}];
     if (sub==='followers') return [{kind,order:3}];
     if (sub==='rating') return [{kind,order:4}];
     if (sub==='rank') return [{kind,order:2}];
@@ -730,10 +748,10 @@ if (bsOnline) {
     const list = dcItems(source.entry).slice(0,6);
     const featured=dcHydrateFeatured(list.find(w=>w.id===s.featureId) || list[0]);
     s.featureId = featured?.id;
-    const rail=list.map(w=>b('film-'+w.id,'filmRail',w.kind==='video'?'play':'item',w.id,paint('rail',w.channelHero||w.wide||w.still||w.cover,w.title,'cinThumb'+(!w.wide&&!w.still?' portraitFallback':''))+'<span>'+esc(w.title)+'</span>','cinPick','aria-pressed="'+(w.id===s.featureId)+'"')).join('');
+    const rail=list.map(w=>b('film-'+w.id,'filmRail',w.kind==='video'?'play':'item',w.id,paint('rail',w.channelHero||w.wide||w.still||'',w.title,'cinThumb'+(!w.wide&&!w.still?' portraitFallback':''))+'<span>'+esc(w.title)+'</span>','cinPick','aria-pressed="'+(w.id===s.featureId)+'"')).join('');
     const show = dcStatus(source.entry,'频道精选')+(featured?'<div id="cinStage">'+cinemaFeature(featured,mode)+'</div><div class="hStrip cinRail">'+rail+'</div>':'');
     const rows=dcSubRows(s,mode,sub,new Set(list.map(w=>w.id)));
-    return wrap('<div class="cinDesk">'+head+show+'<section class="channelBrowser">'+subTabs(options,sub,'channelSub','channelSub')+'<div id="channelResults">'+rows+'</div></section></div>');
+    return wrap('<div class="cinDesk">'+head+show+'<section class="channelBrowser" style="min-height:'+(view.clientHeight||660)+'px">'+subTabs(options,sub,'channelSub','channelSub')+'<div id="channelResults">'+rows+'</div></section></div>');
   };
   function dcChannelLink(sub) {
     let link='';
@@ -767,7 +785,7 @@ if (bsOnline) {
     const slot='channel-'+mode+'-'+sub;
     const p=dcPageNumber(s,slot);
     const {entry,status=''}=dcCinemaPageEntry(mode,sub,p,featuredIds);
-    const body=entry?dcRows(entry,dcTabLabel(cinSections[mode],sub),rows=>library?dcLibraryThumbs(rows,mode):dcThumbs(rows,'subwork',ranked,sub==='opening',(p-1)*20),'这里暂时没有符合条件的作品')+dcPager(s,slot,entry):'';
+    const body=entry?dcRows(entry,dcTabLabel(cinSections[mode],sub),rows=>library?dcLibraryThumbs(rows,mode):dcThumbs(rows,'subwork',ranked,sub==='opening',(p-1)*20,sub==='opening'),'这里暂时没有符合条件的作品')+dcPager(s,slot,entry):'';
     return (library?'':dcChannelLink(sub))+status+body;
   }
   function dcCinemaPageEntry(mode,sub,p,featuredIds) {
@@ -832,6 +850,38 @@ if (bsOnline) {
     s.sectionByMode[s.filter]=id;
     redraw('channelSub-'+id);
   };
+  let dcCinemaMotion=null;
+  const dcBrowseRows=new Set(['channelSub','subResultsHead','subWorks0']);
+  const dcOriginalBring=bring;
+  function dcStopCinemaMotion(){if(dcCinemaMotion)cancelAnimationFrame(dcCinemaMotion.frame);dcCinemaMotion=null;}
+  bring=function(n){
+    if(dcCinemaMotion){
+      const target=n.isConnected===false?document.activeElement:n;
+      if(current()===dcCinemaMotion.route&&view.contains(target)&&dcBrowseRows.has(target.dataset.row))return;
+      dcStopCinemaMotion();
+    }
+    return dcOriginalBring(n);
+  };
+  function dcRevealCinemaRows(s){
+    dcStopCinemaMotion();
+    const motion=dcCinemaMotion={route:s,from:view.scrollTop,start:performance.now(),target:null,until:performance.now()+15000};
+    firstKey('[data-row="channelSub"]');
+    syncHints();
+    const frame=time=>{
+      if(dcCinemaMotion!==motion)return;
+      const section=view.querySelector('.channelBrowser');
+      if(current()!==s||overlay||!section||!dcBrowseRows.has(document.activeElement?.dataset.row)){dcStopCinemaMotion();return;}
+      const target=Math.max(0,Math.min(view.scrollHeight-view.clientHeight,view.scrollTop+(section.getBoundingClientRect().top-view.getBoundingClientRect().top)/scale-9));
+      if(motion.target==null||Math.abs(motion.target-target)>1){motion.from=view.scrollTop;motion.start=time;motion.target=target;}
+      const reduced=prefs.reduced||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      const progress=reduced?1:Math.min(1,(time-motion.start)/320);
+      view.scrollTop=motion.from+(target-motion.from)*(1-Math.pow(1-progress,3));s.scroll=view.scrollTop;
+      const pending=[...dcVisible.keys].some(key=>dcEntries.get(key)?.pending);
+      if((progress===1&&!pending)||time>=motion.until){dcCinemaMotion=null;return;}
+      motion.frame=requestAnimationFrame(frame);
+    };
+    motion.frame=requestAnimationFrame(frame);
+  }
   const dcOriginalCinemaArrows = cinemaArrows;
   cinemaArrows = function(s,el,key) {
     if(dcLibraryModes.has(s.filter)){
@@ -864,7 +914,7 @@ if (bsOnline) {
       return false;
     }
     if(el.dataset.row==='filmRail' && key==='ArrowDown') {
-      firstKey('[data-row="channelSub"]');
+      dcRevealCinemaRows(s);
       return true;
     }
     if (!s.featureId && el.dataset.row==='cinTab' && key==='ArrowDown') {
@@ -982,7 +1032,9 @@ if (bsOnline) {
     let stage=feature({kind:'detailFeature',tag:workMeta(w),title:w.title,desc:w.desc,source:w.hero||w.still||w.wide||w.cover,scene:w.hero||w.still||w.wide?'hero':'portrait',id:w.id,action:'playWork',label:playLabel,extra}).replace('data-act="playWork"','data-act="dcPlaySelected"');
     if (!ep || detail.error || ep.areaRestricted) {
       const label = detail.error ? '暂时无法确认播放信息' : ep?.areaRestricted ? '当前地区无法观看本集' : detail.value ? '暂无可播放的正片' : '正在获取分集…';
-      stage=stage.replace(/<div class="actions">[\s\S]*?<\/div><\/div><\/article>$/, '<div class="actions">'+collect+'<span class="mini">'+esc(label)+'</span></div></div></article>');
+      const action=w.upcoming?(w.premiere||(w.kind==='movie'?'上映信息':'播出信息')):'查看详情';
+      const info=b('feature','hero','dcSeasonInfo',w.id,esc(action),'cta');
+      stage=stage.replace(/<div class="actions">[\s\S]*?<\/div><\/div><\/article>$/, '<div class="actions">'+info+collect+(!w.upcoming?'<span class="mini">'+esc(label)+'</span>':'')+'</div></div></article>');
     }
     const episodes=eps.length>1 && !detail.error ? group('选集','<div class="epGrid">'+eps.map((ep,i)=>{
       const title=[ep.title,ep.longTitle].filter(Boolean).join(' · ') || epname(w,i+1);
@@ -1019,7 +1071,7 @@ if (bsOnline) {
             if (dcSuggestionCache.size>64) dcSuggestionCache.delete(dcSuggestionCache.keys().next().value);
             if (current()!==owner || (current().q||'').trim()!==word) return;
             const box=$('wordCandidates');
-            if (box && !box.contains(document.activeElement)) box.innerHTML=dcCandidateButtons(terms());
+            if (box && !box.contains(document.activeElement)){box.innerHTML=dcCandidateButtons(terms());focusStructureVersion++;}
           } catch { /* The local phonetic dictionary remains available offline. */ }
         },240);
       }
@@ -1078,6 +1130,7 @@ if (bsOnline) {
   const dcTile=tile;
   tile=function(w,i,row,opt={}) {
     if (w.kind==='video' && opt.sub?.endsWith('　·　')) opt={...opt,sub:w.artist || ''};
+    if(dcKinds.has(w.kind))return dcTile({...w,cover:'',wide:w.wide||w.still||''},i,row,opt).replace('class="thumb"','class="thumb" data-season-art="'+esc(w.id)+'"');
     return dcTile(w,i,row,opt);
   };
   const dcBaseDispatch=revisedDispatch;
@@ -1132,6 +1185,7 @@ if (bsOnline) {
       go({type:'detail',id,ep:latestFor(id)?.ep,focus:'feature'});
       return true;
     }
+    if(a==='dcSeasonInfo'){openOverlay('seasonInfo',{id});return true;}
     if ((a==='dcPlayEp' || a==='dcPlaySelected') && s.type==='detail') {
       const index=a==='dcPlaySelected' ? s.ep : Number(id);
       const w=W[s.id];

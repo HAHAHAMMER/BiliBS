@@ -17,7 +17,8 @@ if (bsOnline) {
   }
   const baseAvatar=avatar;
   avatar=function(id) {
-    return faces.has(String(id)) ? faceIcon(C[id]?.[0],faces.get(String(id)),'avatar') : C[id] ? baseAvatar(id) : '<i class="avatar">U</i>';
+    const face=C[id]?.[4]||faces.get(String(id));
+    return face ? faceIcon(C[id]?.[0],face,'avatar') : C[id] ? baseAvatar(id) : '<i class="avatar">U</i>';
   };
   const cache = new Map();
   const marks = new Map();

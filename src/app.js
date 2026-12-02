@@ -394,6 +394,7 @@ function needUser(){if(signed)return false;if(overlay)completeOverlay(()=>page('
 function mediaActions(v){const id=v.id;return [op('m-author','m0','author',v.author,'进入 '+C[v.author][0]+' 的空间'),op('m-like','m1','mediaLike',id,signed&&profile.likes.includes(id)?'取消点赞':'点赞'),op('m-save','m2','saveFolder',id,'存入收藏夹'),op('m-later','m3','mediaLater',id,signed&&profile.later.includes(id)?'移出稍后再看':'加入稍后再看'),op('m-follow','m4','follow',v.author,signed&&profile.follows.includes(v.author)?'取消关注 UP 主':'关注 UP 主')].join('')}
 const confirms={'clear-cache':['清理搜索结果缓存？','下次搜索时会重新建立索引，收藏和观看记录会保留。','清理缓存'],'logout':['退出体验账号？','退出后仍可查看本机历史，重新登录可打开原有片单。','退出账号'],queries:['清空搜索记录？','将清除当前浏览器中的最近搜索。','清空搜索'], 'clear-history':['清空这一栏的历史？','所选来源的观看记录和进度将被移除。','清空记录'],'clear-local':['清空本机观看记录？','本机的观看进度也会一并清除。','清空记录'],defaults:['恢复默认设置？','播放、弹幕和界面字号将恢复默认。','恢复默认']};
 function drawOverlay(target){stopEpisodePreview();const o=overlay;let title='',desc='',body='',cls='',initial;
+ if(o.kind==='seasonInfo'){const w=W[o.id];title=w.title;desc=workMeta(w);const label=w.kind==='movie'?'上映信息':'播出信息';body='<dl class="trackInfo"><dt>'+label+'</dt><dd>'+esc(w.premiere||w.release||'暂未公布')+'</dd><dt>平台上线</dt><dd>'+esc(w.platformRelease||'暂未公布')+'</dd></dl>'+op('season-info-close','info','dismiss','','返回');initial='season-info-close'}
  if(o.kind==='themes'||o.kind==='layouts')({title,desc,body,initial}=themeChoices(o));
  if(o.kind==='videoMenu'){const v=V[o.id];title='视频操作';desc=v.title;body=mediaActions(v)}
  if(o.kind==='folders'){title='存入收藏夹';desc=V[o.id].title;body=Object.entries(profile.folders).map(([f,ids],i)=>op('mf-'+f,'mf'+i,'putFolder',f,(ids.includes(o.id)?'✓　':'＋　')+f,ids.includes(o.id))).join('')}
@@ -1003,6 +1004,7 @@ function candidateMarkup(q){
 function updateSearchSide(q){
  const candidates=$('wordCandidates');if(!candidates)return;
  candidates.innerHTML=candidateMarkup(q);
+ if(bsOnline)focusStructureVersion++;
  if($('recentSearch')){$('recentSearch').hidden=!!q.trim();$('suggestSearch').hidden=!q.trim()}
 }
 function typeSearch(value){
@@ -1041,6 +1043,13 @@ function searchKeys(key,el){
  }
  if(!bsOnline&&r==='candidates'&&up){focus('osk-del');return true}
  if(el.closest('aside')){
+  if(bsOnline){
+   const rows=[];for(const n of view.querySelectorAll('aside [data-k]')){if(!n.offsetWidth||n.closest('[hidden]'))continue;const top=n.getBoundingClientRect().top;let row=rows.find(r=>Math.abs(r.top-top)<2);if(!row)rows.push(row={top,nodes:[]});row.nodes.push(n)}
+   const ri=rows.findIndex(r=>r.nodes.includes(el));if(ri<0)return false;
+   const row=rows[ri].nodes,col=row.indexOf(el);
+   if(left||right){const next=row[col+(right?1:-1)];if(next)focus(next.dataset.k);else if(left)focus('osk-'+letters[Math.min(3,ri)*9+8]);return true}
+   if(up||down){const next=rows[ri+(down?1:-1)]?.nodes;if(next){const x=el.getBoundingClientRect().x+el.getBoundingClientRect().width/2;focus(next.reduce((a,b)=>Math.abs(a.getBoundingClientRect().x+a.getBoundingClientRect().width/2-x)<=Math.abs(b.getBoundingClientRect().x+b.getBoundingClientRect().width/2-x)?a:b).dataset.k)}else if(up)focus('submit');return true}
+  }
   const nodes=[...view.querySelectorAll('aside [data-k]')].filter(n=>n.offsetWidth),sections=[...new Set(nodes.map(n=>n.dataset.row))].map(row=>nodes.filter(n=>n.dataset.row===row));
   const ri=sections.findIndex(row=>row.includes(el)),col=sections[ri].indexOf(el);
   if(left&&col===0){focus('osk-'+letters[Math.min(3,ri)*9+8]);return true}

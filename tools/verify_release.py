@@ -35,6 +35,8 @@ def main():
         ('discovery-routes',[node,'verification/discovery_routes.cjs']),
         ('discovery-ui',[py,'verification/discovery_check.py']),
         ('episode-metadata',[py,'verification/episode_metadata_check.py']),
+        ('cinema-transitions',[py,'verification/cinema_transition_check.py']),
+        ('search-artwork',[py,'verification/search_art_check.py']),
         ('remote-refresh-replay',[py,'verification/remote_refresh_replay.py']),
         ('personal-ui',[py,'verification/personal_check.py']),
         ('streaming-and-performance',[py,'verification/streaming_check.py']),
